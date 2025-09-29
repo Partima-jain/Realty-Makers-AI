@@ -9,4 +9,3 @@ python-multipart==0.0.6
 pydantic==2.5.0
 aiomysql==0.2.0
 httpx==0.25.2
-
