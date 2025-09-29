@@ -2,7 +2,7 @@
 
 ## Overview
 
-Realty-Makers-AI is a FastAPI-based backend for semantic property search using OpenAI embeddings and Pinecone vector database. It supports property indexing, semantic search, unanswered question logging, and answering.
+Realty-Makers-AI is a FastAPI-based backend for semantic property search using OpenAI embeddings and Pinecone vector database. It supports property indexing, semantic search, unanswered question logging, answering, and suggested questions.
 
 ---
 
@@ -54,6 +54,7 @@ Realty-Makers-AI is a FastAPI-based backend for semantic property search using O
 **Response:**
 ```json
 {
+  "status": true,
   "results": [
     {
       "id": "5",
@@ -81,10 +82,10 @@ Realty-Makers-AI is a FastAPI-based backend for semantic property search using O
 ```
 
 ### 4. `/unanswered-questions` (GET)
-**Description:** Get all unanswered questions  
+**Description:** Get all unanswered questions (visible to admin)  
 **Response:**  
 ```json
-{ "questions": [ { "id": 1, "question": "...", "answered": 0 } ] }
+{ "questions": [ { "id": 1, "question": "...", "answered": 0, "answer": "..." } ] }
 ```
 
 ### 5. `/answer-unanswered` (POST)
@@ -101,6 +102,34 @@ Realty-Makers-AI is a FastAPI-based backend for semantic property search using O
 { "status": "success", "id": 1 }
 ```
 
+### 6. `/hide-unanswered-question/{question_id}` (POST)
+**Description:** Hide an unanswered question from admin view (does not delete from DB)  
+**Response:**  
+```json
+{ "status": "success", "id": 1 }
+```
+
+### 7. `/suggested-questions` (GET)
+**Description:** Get the 3 most asked questions (suggested for users)  
+**Response:**  
+```json
+{ "suggested_questions": [ { "question": "...", "count": 5 }, ... ] }
+```
+
+### 8. `/store-answered-question` (POST)
+**Description:** Store a question and its answer in the answered questions table  
+**Request Body:**
+```json
+{
+  "question": "What is the price of 2 BHK in Bangalore?",
+  "answer": "The price of 2 BHK in Bangalore starts from..."
+}
+```
+**Response:**  
+```json
+{ "status": "success" }
+```
+
 ---
 
 ## Notes
@@ -108,6 +137,7 @@ Realty-Makers-AI is a FastAPI-based backend for semantic property search using O
 - All property search is semantic and uses OpenAI embeddings + Pinecone vector similarity.
 - Unanswered queries are logged and can be answered later via `/answer-unanswered`.
 - If a previously answered question is asked again, its answer is returned directly.
+- Suggested questions are shown to users based on most asked questions.
 - Make sure your Pinecone index dimension matches the embedding model (1536 for `text-embedding-ada-002`).
 - For production, secure your `.env` and API keys.
 
