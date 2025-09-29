@@ -1,4 +1,3 @@
-root@ubuntu-4gb-nbg1-2:~/realty/Realty-Makers-AI-main# cat Dockerfile
 FROM python:3.12-slim AS builder
 
 # Set working directory
