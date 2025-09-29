@@ -25,6 +25,7 @@ jobs:
         echo "DB_DATABASE=${{ secrets.DB_DATABASE }}" >> .env
         echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env
         echo "FRONTEND_BASE_URL=${{ secrets.FRONTEND_BASE_URL }}" >> .env
+        echo "BACKEND_BASE_URL=${{ secrets.BACKEND_BASE_URL }}" >> .env
         echo "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" >> .env
         echo "PINECONE_API_KEY=${{ secrets.PINECONE_API_KEY }}" >> .env
         echo "PINECONE_INDEX_NAME=${{ secrets.PINECONE_INDEX_NAME }}" >> .env
