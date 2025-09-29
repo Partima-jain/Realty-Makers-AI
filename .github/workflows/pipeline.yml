@@ -1,0 +1,112 @@
+name: Docker Build, Push to ECR and Deploy
+
+on:
+  push:
+    branches: [ main ]
+
+env:
+  REGISTRY_URL: docker.perimattic.dev
+  REPOSITORY: realty-ai
+  APP_PORT: 8000
+
+jobs:
+  build-push-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Create .env file
+      run: |
+        echo "DB_HOST=${{ secrets.DB_HOST }}" >> .env
+        echo "DB_USER=${{ secrets.DB_USER }}" >> .env
+        echo "DB_PASSWORD=${{ secrets.DB_PASSWORD }}" >> .env
+        echo "DB_DATABASE=${{ secrets.DB_DATABASE }}" >> .env
+        echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env
+        echo "FRONTEND_BASE_URL=${{ secrets.FRONTEND_BASE_URL }}" >> .env
+        echo "PINECONE_API_KEY=${{ secrets.PINECONE_API_KEY }}" >> .env
+        echo "PINECONE_ENV=${{ secrets.PINECONE_ENV }}" >> .env
+        echo "PINECONE_INDEX=${{ secrets.PINECONE_INDEX }}" >> .env
+        echo "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" >> .env
+
+    - name: Set image tag with date and time
+      id: set-tag
+      run: |
+        echo "IMAGE_TAG=realty-ai-$(TZ=Asia/Kolkata date +'%Y-%m-%d-%H.%M.%S')" >> $GITHUB_ENV
+
+    - name: Login to self-hosted registry
+      run: |
+        echo "${{ secrets.REGISTRY_PASSWORD }}" | docker login ${{ env.REGISTRY_URL }} \
+          --username ${{ secrets.REGISTRY_USERNAME }} --password-stdin
+
+    - name: Build, tag, and push image to self-hosted registry
+      id: build-image
+      run: |
+        IMAGE_URI=${{ env.REGISTRY_URL }}/${{ env.REPOSITORY }}:${IMAGE_TAG}
+        docker build -t $IMAGE_URI .
+        docker push $IMAGE_URI
+        echo "image_uri=$IMAGE_URI" >> $GITHUB_OUTPUT
+
+    - name: Deploy via SSH with rollback logic
+      uses: appleboy/ssh-action@v0.1.10
+      with:
+        host: ${{ secrets.REMOTE_HOST_DEV }}
+        username: ${{ secrets.SERVER_USERNAME_DEV }}
+        password: ${{ secrets.SERVER_PASSWORD_DEV }}
+        timeout: 40m
+        command_timeout: 40m
+        script: |
+          set -e
+
+          CONTAINER_NAME="realty-ai"
+          REGISTRY_URL="${{ env.REGISTRY_URL }}"
+          IMAGE_URL="${{ steps.build-image.outputs.image_uri }}"
+          WAIT_TIME=90
+
+          echo "${{ secrets.REGISTRY_PASSWORD }}" | docker login $REGISTRY_URL \
+            --username ${{ secrets.REGISTRY_USERNAME }} --password-stdin
+            
+          echo "Pulling new image..."
+          docker pull "$IMAGE_URL"
+
+          NEW_IMAGE_ID=$(docker images --no-trunc --quiet "$IMAGE_URL")
+          CURRENT_IMAGE_ID=""
+          if docker ps -a --format '{{.Names}}' | grep -w "$CONTAINER_NAME" > /dev/null; then
+            CURRENT_IMAGE_ID=$(docker inspect --format '{{.Image}}' "$CONTAINER_NAME" 2>/dev/null || echo "")
+          fi
+
+          echo "Stopping existing container if running..."
+          docker stop "$CONTAINER_NAME" || true
+          docker rm "$CONTAINER_NAME" || true
+
+          echo "Starting new container..."
+          docker run -e OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY }}" -d --name "$CONTAINER_NAME" -p 8007:8000 --restart unless-stopped "$IMAGE_URL"
+
+          echo "Waiting $WAIT_TIME seconds..."
+          sleep $WAIT_TIME
+
+          if docker ps -q -f name="^/${CONTAINER_NAME}$" | grep -q .; then
+            echo "Container started successfully."
+
+            if [ -n "$CURRENT_IMAGE_ID" ] && [ "$CURRENT_IMAGE_ID" != "$NEW_IMAGE_ID" ]; then
+              echo "Removing old image: $CURRENT_IMAGE_ID"
+              docker rmi "$CURRENT_IMAGE_ID" || echo "Failed to remove old image."
+            fi
+
+            echo "Deployment successful."
+            exit 0
+          else
+            echo "New container failed. Rolling back..."
+            docker rm -f "$CONTAINER_NAME" || true
+
+            if [ -n "$CURRENT_IMAGE_ID" ]; then
+              echo "Restarting previous container..."
+              docker run -e OPENAI_API_KEY="${{ secrets.OPENAI_API_KEY }}" -d --name "$CONTAINER_NAME" -p 8007:8000 --restart unless-stopped "$CURRENT_IMAGE_ID"
+              echo "Rollback complete."
+              exit 1
+            else
+              echo "No previous image found. Rollback not possible."
+              exit 1
+            fi
+          fi
