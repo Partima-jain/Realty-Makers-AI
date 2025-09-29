@@ -4,8 +4,12 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 from pinecone import Pinecone
 from dotenv import load_dotenv
+import aiomysql
 
-from utils.database import fetch_properties, log_unanswered_question, get_unanswered_questions, get_property_by_id
+from utils.database import (
+    fetch_properties, log_unanswered_question, get_unanswered_questions,
+    get_property_by_id, get_db_connection
+)
 from utils.openai_helper import get_embedding, batch_verify_and_describe_properties
 from utils.property_helper import make_property_url,prepare_description
 from utils.pinecone_helper import upsert_property, get_index
@@ -18,6 +22,26 @@ PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX")
 index = pc.Index(PINECONE_INDEX_NAME)
 class SearchRequest(BaseModel):
     query: str
+
+class AnswerUnansweredRequest(BaseModel):
+    question_id: int
+    answer: str
+
+@app.post("/answer-unanswered")
+async def answer_unanswered_question(request: AnswerUnansweredRequest):
+    try:
+        conn = await get_db_connection()
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "UPDATE unanswered_questions SET answer=%s, answered=1 WHERE id=%s",
+                (request.answer, request.question_id)
+            )
+            await conn.commit()
+        conn.close()
+        return {"status": "success", "id": request.question_id}
+    except Exception as e:
+        print(f"DB error (answer_unanswered_question): {e}")
+        return {"status": "error", "detail": str(e)}
 
 @app.post("/search")
 async def search_properties(request: SearchRequest):
@@ -33,7 +57,7 @@ async def search_properties(request: SearchRequest):
         )
         
         matches = res.get("matches", [])
-        RELEVANCE_THRESHOLD = 0.7
+        RELEVANCE_THRESHOLD = 0.8
         
         filtered_matches = [
             match for match in matches 
