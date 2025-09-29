@@ -13,6 +13,7 @@ from utils.database import (
 from utils.openai_helper import get_embedding, batch_verify_and_describe_properties
 from utils.property_helper import make_property_url,prepare_description
 from utils.pinecone_helper import upsert_property, get_index
+from utils.answered_questions import store_answered_question
 
 load_dotenv()
 
@@ -57,7 +58,7 @@ async def search_properties(request: SearchRequest):
         )
         
         matches = res.get("matches", [])
-        RELEVANCE_THRESHOLD = 0.8
+        RELEVANCE_THRESHOLD = 0.75
         
         filtered_matches = [
             match for match in matches 
@@ -118,6 +119,8 @@ async def search_properties(request: SearchRequest):
                 "results": [],
                 "message": "No relevant properties found. Logged for review."
             }
+        else:
+            await store_answered_question(request.query)
         return {"status": True,"results": all_results[:3]}
     except Exception as e:
         print(f"Search error: {e}")
@@ -173,4 +176,26 @@ async def hide_unanswered_question(question_id: int):
     except Exception as e:
         print(f"DB error (hide_unanswered_question): {e}")
         return {"status": "error", "detail": str(e)}
+
+
+@app.get("/suggested-questions")
+async def get_suggested_questions():
+    try:
+        conn = await get_db_connection()
+        async with conn.cursor(aiomysql.DictCursor) as cur:
+            await cur.execute("""
+                SELECT question, COUNT(*) as count 
+                FROM answered_questions 
+                GROUP BY question 
+                ORDER BY count DESC, MAX(created_at) DESC 
+                LIMIT 3
+            """)
+            rows = await cur.fetchall()
+        conn.close()
+        return {"suggested_questions": rows}
+    except Exception as e:
+        print(f"DB error (get_suggested_questions): {e}")
+        return {"suggested_questions": []}
+
+
 
