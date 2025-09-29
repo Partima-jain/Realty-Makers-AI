@@ -42,7 +42,7 @@ async def get_unanswered_questions() -> List[Dict[Any, Any]]:
     try:
         conn = await get_db_connection()
         async with conn.cursor(aiomysql.DictCursor) as cur:
-            await cur.execute("SELECT id, question, answered FROM unanswered_questions")
+            await cur.execute("SELECT id, question, answered, answer FROM unanswered_questions")
             rows = await cur.fetchall()
         conn.close()
         return rows

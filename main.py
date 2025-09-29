@@ -65,8 +65,23 @@ async def search_properties(request: SearchRequest):
         ]
         
         if not filtered_matches:
+            conn = await get_db_connection()
+            async with conn.cursor(aiomysql.DictCursor) as cur:
+                await cur.execute(
+                    "SELECT answer FROM unanswered_questions WHERE question=%s AND answered=1 LIMIT 1",
+                    (request.query,)
+                )
+                row = await cur.fetchone()
+            conn.close()
+            if row and row.get("answer"):
+                return {
+                    "status": True,
+                    "results": [],
+                    "answer": row["answer"]
+                }
             await log_unanswered_question(request.query)
             return {
+                "status": False,
                 "results": [],
                 "message": "No relevant properties found. Logged for review."
             }
@@ -99,14 +114,14 @@ async def search_properties(request: SearchRequest):
         if not all_results:
             await log_unanswered_question(request.query)
             return {
+                "status": False,
                 "results": [],
                 "message": "No relevant properties found. Logged for review."
             }
-            
-        return {"results": all_results[:3]}
+        return {"status": True,"results": all_results[:3]}
     except Exception as e:
         print(f"Search error: {e}")
-        return {"results": [], "message": "Search error occurred."}
+        return {"status": False, "message": "Search error occurred."}
 
 @app.post("/reindex")
 async def reindex():
@@ -133,9 +148,29 @@ async def add_property_vector(property_id: int):
 @app.get("/unanswered-questions")
 async def get_unanswered_questions_endpoint():
     try:
-        rows = await get_unanswered_questions()
+        conn = await get_db_connection()
+        async with conn.cursor(aiomysql.DictCursor) as cur:
+            await cur.execute("SELECT id, question, answered, answer FROM unanswered_questions WHERE show_to_admin=1")
+            rows = await cur.fetchall()
+        conn.close()
         return {"questions": rows}
     except Exception as e:
         print(f"DB error (get_unanswered_questions): {e}")
         return {"questions": []}
+
+@app.post("/hide-unanswered-question/{question_id}")
+async def hide_unanswered_question(question_id: int):
+    try:
+        conn = await get_db_connection()
+        async with conn.cursor() as cur:
+            await cur.execute(
+                "UPDATE unanswered_questions SET show_to_admin=0 WHERE id=%s",
+                (question_id,)
+            )
+            await conn.commit()
+        conn.close()
+        return {"status": "success", "id": question_id}
+    except Exception as e:
+        print(f"DB error (hide_unanswered_question): {e}")
+        return {"status": "error", "detail": str(e)}
 
