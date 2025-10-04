@@ -9,93 +9,79 @@ from dotenv import load_dotenv
 load_dotenv()
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-EMBEDDING_MODEL = "text-embedding-ada-002"
 
-def get_embedding(text: str, retries: int = 3) -> List[float]:
-    text = (text or "").strip()
-    if not text:
-        return []
-    for attempt in range(retries):
-        try:
-            resp = client.embeddings.create(
-                model=EMBEDDING_MODEL,
-                input=text
-            )
-            return resp.data[0].embedding
-        except Exception as e:
-            if attempt < retries - 1:
-                wait = 2 ** attempt + random.random()
-                print(f"Embedding error: {e}. Retrying in {wait:.1f}s...")
-                time.sleep(wait)
-            else:
-                raise
 
-async def batch_verify_and_describe_properties(query: str, properties: List[Dict]) -> List[Dict]:
-    if not properties:
-        return []
-    
-    property_list = []
-    for prop in properties:
-        meta = prop.get("metadata", {})
-        property_list.append({
-            "id": prop.get("id", ""),
-            "title": meta.get("property_title", ""),
-            "description": meta.get("description", "")[:800]
-        })
-    
-    prompt = f"""
-    User Query: "{query}"
-    
-    Properties to evaluate:
-    {chr(10).join([f"ID: {p['id']}, Title: {p['title']}, Details: {p['description']}" for p in property_list])}
-
-    IMPORTANT: For each property, determine if it's relevant to the user's query. Pay STRICT attention to:
-    1. Location matches (if user specifies any location, include properties from that city or nearby location only)
-    2. Property type (commercial, residential, etc.)
-    3. Other specific requirements mentioned
-    
-    If relevant, provide a detailed and attractive description highlighting the property's key features, amenities, location advantages, and unique selling points. Make it engaging and informative.
-
-    Return ONLY a valid JSON array with no additional text or explanation:
-    [
-        {{"id": "123", "title": "Property Title", "description": "Detailed attractive description highlighting key features, amenities, and unique qualities that make this property stand out"}},
-        {{"id": "456", "title": "Another Property", "description": "Another detailed description with specific features, benefits, and selling points"}}
-    ]
-    
-    Only include properties that are relevant to the query and match the location requirement. If no properties are relevant, return: []
+async def query_to_filters(query: str) -> dict:
     """
-    
+    Use OpenAI to extract all possible filters for the /properties URL from a natural language query.
+    """
+    filter_keys = [
+        "category", "propertyType", "configuration", "constructionStatus", "furnishing",
+        "moreFilters", "saleType", "amenities", "minPrice", "maxPrice", "budget"
+    ]
+    example_url = (
+        "https://rm-fe.perimattic.dev/properties?"
+        "category=Residential,Commercial&"
+        "propertyType=Flat/apartment,Commercial Office Space,Plot/land,Independent House,Warehouse/ Godown,Villa&"
+        "configuration=3 BHK,2 BHK,1 BHK,4 BHK&"
+        "constructionStatus=Ready To Move,Under Construction&"
+        "furnishing=Furnished,Semi Furnished,Unfurnished&"
+        "moreFilters=New Property,Resale&"
+        "saleType=Sale,Joint Development,Lease&"
+        "amenities=Clubhouse,Fire Safety,Garden,Gym,Play Area,Security&"
+        "minPrice=12000000&maxPrice=13000000"
+    )
+    prompt = f"""
+You are a property search assistant. Given a user query, extract all relevant filters for the following property search URL:
+
+{example_url}
+
+The possible filter keys are: {', '.join(filter_keys)} and location (for city/locality search).
+- category: Residential, Commercial
+- propertyType: Flat/apartment, Commercial Office Space, Plot/land, Independent House, Warehouse/ Godown, Villa
+- configuration: 1 BHK, 2 BHK, 3 BHK, 4 BHK, etc.
+- constructionStatus: Ready To Move, Under Construction
+- furnishing: Furnished, Semi Furnished, Unfurnished
+- moreFilters: New Property, Resale
+- saleType: Sale, Joint Development, Lease
+- amenities: Clubhouse, Fire Safety, Garden, Gym, Play Area, Security, etc.
+- minPrice, maxPrice: in INR (integer, no commas)
+- budget: human readable (optional)
+- location: city or locality name (if user mentions a place, city, or area, extract as "location")
+
+Given this user query: "{query}"
+
+IMPORTANT: Only extract minPrice and maxPrice if the user explicitly mentions a price, budget, or range in their query. If the query does not mention price, budget, or amount, DO NOT include minPrice or maxPrice in the output.
+If the user mentions a city, locality, or area, include it as "location".
+
+Return ONLY a valid JSON object with the relevant keys and values. Use comma-separated values for multi-select fields. Only include keys that are relevant to the query. Example:
+{{
+  "category": "Residential,Commercial",
+  "propertyType": "Flat/apartment,Commercial Office Space",
+  "location": "bengaluru"
+}}
+"""
     try:
         response = await asyncio.to_thread(
             client.chat.completions.create,
             model="gpt-3.5-turbo",
             messages=[
-                {"role": "system", "content": "You are a professional real estate marketing assistant. Create compelling, One Line property descriptions that highlight unique features, amenities, location benefits, and value propositions. Return ONLY valid JSON array with no additional text, explanations, or markdown formatting."},
+                {"role": "system", "content": "You are a helpful assistant that extracts accurate property search filters from user queries for the /properties URL. Return only valid JSON."},
                 {"role": "user", "content": prompt}
             ],
-            max_tokens=800,
-            temperature=0.6,
+            max_tokens=400,
+            temperature=0,
         )
-        
+        import json
         result_text = response.choices[0].message.content.strip()
-        
         if result_text.startswith("```json"):
             result_text = result_text[7:]
         if result_text.endswith("```"):
             result_text = result_text[:-3]
         result_text = result_text.strip()
-        
-        print(f"OpenAI response: {result_text[:200]}...")
-        
-        if not result_text or result_text == "":
-            return []
-        
-        try:
-            return json.loads(result_text)
-        except json.JSONDecodeError as json_error:
-            print(f"JSON decode error: {json_error}, Response was: {result_text}")
-            return []
-            
+        return json.loads(result_text)
     except Exception as e:
-        print(f"Batch OpenAI processing error: {e}")
-        return []
+        print(f"AI filter extraction error: {e}")
+        return {}
+
+
