@@ -25,9 +25,6 @@ jobs:
         echo "DB_DATABASE=${{ secrets.DB_DATABASE }}" >> .env
         echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env
         echo "FRONTEND_BASE_URL=${{ secrets.FRONTEND_BASE_URL }}" >> .env
-        echo "PINECONE_API_KEY=${{ secrets.PINECONE_API_KEY }}" >> .env
-        echo "PINECONE_ENV=${{ secrets.PINECONE_ENV }}" >> .env
-        echo "PINECONE_INDEX=${{ secrets.PINECONE_INDEX }}" >> .env
         echo "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" >> .env
 
     - name: Set image tag with date and time
