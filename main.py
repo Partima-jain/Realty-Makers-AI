@@ -1,9 +1,6 @@
-#https://rm-fe.perimattic.dev/properties?category=Residential%2CCommercial&propertyType=Flat%2Fapartment%2CCommercial+Office+Space%2CPlot%2Fland%2CIndependent+House%2CWarehouse%2F+Godown%2CVilla&configuration=3+BHK%2C2+BHK%2C1+BHK%2C4+BHK&constructionStatus=Ready+To+Move%2CUnder+Construction&furnishing=Furnished%2CSemi+Furnished%2CUnfurnished&moreFilters=New+Property%2CResale&saleType=Sale%2CJoint+Development%2CLease&amenities=Clubhouse%2CFire+Safety%2CGarden%2CGym%2CPlay+Area%2CSecurity&minPrice=12000000%25&maxPrice=13000000
 import os
-import asyncio
 from fastapi import FastAPI
 from pydantic import BaseModel
-from pinecone import Pinecone
 from dotenv import load_dotenv
 import aiomysql
 
@@ -18,9 +15,6 @@ from utils.parsing import parse_query_to_filters,build_properties_url
 load_dotenv()
 
 app = FastAPI()
-pc = Pinecone(api_key=os.getenv("PINECONE_API_KEY"))
-PINECONE_INDEX_NAME = os.getenv("PINECONE_INDEX")
-index = pc.Index(PINECONE_INDEX_NAME)
 class SearchRequest(BaseModel):
     query: str
 
@@ -63,7 +57,6 @@ async def search_properties(request: SearchRequest):
             await store_answered_question(request.query)
             return {
                 "status": True,
-                "results": [],
                 "properties_url": url,
                 "applied_filters": filters
             }
@@ -80,7 +73,6 @@ async def search_properties(request: SearchRequest):
                 base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
                 return {
                     "status": True,
-                    "results": [],
                     "properties_url": base_url,
                     "applied_filters": {},
                     "answer": row["answer"]
@@ -89,7 +81,6 @@ async def search_properties(request: SearchRequest):
             base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
             return {
                 "status": False,
-                "results": [],
                 "properties_url": base_url,
                 "applied_filters": {},
                 "answer": "No relevant filters could be extracted from your query. Your question has been logged for review."

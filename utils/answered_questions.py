@@ -1,5 +1,4 @@
 from pydantic import BaseModel
-import aiomysql
 from typing import Any, List
 
 from utils.database import get_db_connection
