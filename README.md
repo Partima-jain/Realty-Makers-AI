@@ -2,7 +2,8 @@
 
 ## Overview
 
-Realty-Makers-AI is a FastAPI-based backend for semantic property search using OpenAI embeddings and Pinecone vector database. It supports property indexing, semantic search, unanswered question logging, answering, and suggested questions.
+Realty-Makers-AI is a FastAPI-based backend for property search that understands natural language queries and converts them into accurate property filters and URLs for your frontend.  
+It supports property indexing, filter extraction (AI + fallback), unanswered question logging, admin answering, and suggested questions.
 
 ---
 
@@ -44,51 +45,60 @@ Realty-Makers-AI is a FastAPI-based backend for semantic property search using O
 ## API Endpoints
 
 ### 1. `/search` (POST)
-**Description:** Semantic property search  
+**Description:**  
+Converts a natural language query into property filters and returns a frontend URL with those filters applied.  
+If no filters can be extracted, logs the question as unanswered and returns the base URL.
+
 **Request Body:**
 ```json
 {
-  "query": "show me commercial properties in bangalore"
+  "query": "Show me 3 BHK flats in Bangalore under 1 crore"
 }
 ```
-**Response:**
+**Response (filters found):**
 ```json
 {
   "status": true,
-  "results": [
-    {
-      "id": "5",
-      "property_title": "A.Q.Z. Real Estate",
-      "url": "https://rm-fe.perimattic.dev/property/5/a.q.z.-real-estate",
-      "description": "Detailed attractive description...",
-      "similarity_score": 0.8123
-    }
-  ]
+  "results": [],
+  "properties_url": "https://rm-fe.perimattic.dev/properties?category=Residential&propertyType=Flat/apartment&configuration=3+BHK&minPrice=0&maxPrice=10000000&searchQuery=Bangalore",
+  "applied_filters": {
+    "category": "Residential",
+    "propertyType": "Flat/apartment",
+    "configuration": "3 BHK",
+    "maxPrice": 10000000,
+    "searchQuery": "Bangalore"
+  }
+}
+```
+**Response (no filters found):**
+```json
+{
+  "status": false,
+  "results": [],
+  "properties_url": "https://rm-fe.perimattic.dev/properties",
+  "applied_filters": {},
+  "message": "No relevant filters could be extracted from your query. Your question has been logged for review."
+}
+```
+**If a previous answer exists for the same question:**
+```json
+{
+  "status": true,
+  "results": [],
+  "properties_url": "https://rm-fe.perimattic.dev/properties",
+  "applied_filters": {},
+  "answer": "Your custom answer here."
 }
 ```
 
-### 2. `/reindex` (POST)
-**Description:** Re-index all properties from the database into Pinecone  
-**Response:**  
-```json
-{ "status": "reindexed", "count": 25 }
-```
-
-### 3. `/add-property/{property_id}` (POST)
-**Description:** Add or update a single property in Pinecone  
-**Response:**  
-```json
-{ "status": "vector added", "id": 5 }
-```
-
-### 4. `/unanswered-questions` (GET)
+### 2. `/unanswered-questions` (GET)
 **Description:** Get all unanswered questions (visible to admin)  
 **Response:**  
 ```json
 { "questions": [ { "id": 1, "question": "...", "answered": 0, "answer": "..." } ] }
 ```
 
-### 5. `/answer-unanswered` (POST)
+### 3. `/answer-unanswered` (POST)
 **Description:** Upsert an answer for an unanswered question  
 **Request Body:**
 ```json
@@ -102,41 +112,27 @@ Realty-Makers-AI is a FastAPI-based backend for semantic property search using O
 { "status": "success", "id": 1 }
 ```
 
-### 6. `/hide-unanswered-question/{question_id}` (POST)
+### 4. `/hide-unanswered-question/{question_id}` (POST)
 **Description:** Hide an unanswered question from admin view (does not delete from DB)  
 **Response:**  
 ```json
 { "status": "success", "id": 1 }
 ```
 
-### 7. `/suggested-questions` (GET)
+### 5. `/suggested-questions` (GET)
 **Description:** Get the 3 most asked questions (suggested for users)  
 **Response:**  
 ```json
 { "suggested_questions": [ { "question": "...", "count": 5 }, ... ] }
 ```
 
-### 8. `/store-answered-question` (POST)
-**Description:** Store a question and its answer in the answered questions table  
-**Request Body:**
-```json
-{
-  "question": "What is the price of 2 BHK in Bangalore?",
-  "answer": "The price of 2 BHK in Bangalore starts from..."
-}
-```
-**Response:**  
-```json
-{ "status": "success" }
-```
-
 ---
 
 ## Notes
 
-- All property search is semantic and uses OpenAI embeddings + Pinecone vector similarity.
-- Unanswered queries are logged and can be answered later via `/answer-unanswered`.
-- If a previously answered question is asked again, its answer is returned directly.
+- The `/search` endpoint uses OpenAI for robust filter extraction, with a regex fallback if AI is unavailable.
+- If no filters are found, the query is logged as unanswered for admin review.
+- If a question is answered by admin, the same answer is returned for future identical queries.
 - Suggested questions are shown to users based on most asked questions.
 - Make sure your Pinecone index dimension matches the embedding model (1536 for `text-embedding-ada-002`).
 - For production, secure your `.env` and API keys.
