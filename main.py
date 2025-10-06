@@ -42,19 +42,23 @@ async def answer_unanswered_question(request: AnswerUnansweredRequest):
 async def search_properties(request: SearchRequest):
     try:
         filters = {}
+        
         try:
+            
             filters = await query_to_filters(request.query)
+            print(f"AI extracted filters: {filters}")
         except Exception as e:
             print(f"AI filter extraction error: {e}")
             filters = {}
-
+        
         if not filters:
             filters = parse_query_to_filters(request.query)
-
-        url = build_properties_url(filters)
-
+            print(f"Regex extracted filters: {filters}")
+        
         if filters:
+            url = build_properties_url(filters)
             await store_answered_question(request.query)
+            
             return {
                 "status": True,
                 "properties_url": url,
@@ -69,26 +73,38 @@ async def search_properties(request: SearchRequest):
                 )
                 row = await cur.fetchone()
             conn.close()
+            
+            base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
+            
             if row and row.get("answer"):
-                base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
                 return {
                     "status": True,
                     "properties_url": base_url,
                     "applied_filters": {},
                     "answer": row["answer"]
                 }
-            await log_unanswered_question(request.query)
-            base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
-            return {
-                "status": False,
-                "properties_url": base_url,
-                "applied_filters": {},
-                "answer": "No relevant filters could be extracted from your query. Your question has been logged for review."
-            }
+            else:
+                await log_unanswered_question(request.query)
+                
+                
+                
+                return {
+                    "status": False,
+                    "properties_url": base_url,
+                    "applied_filters": {},
+                    "answer": "No relevant properties found. Your question has been logged for our team to review."
+                }
+    
     except Exception as e:
         print(f"Search error: {e}")
-        return {"status": False, "message": "Search error occurred."}
-
+        base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
+        return {
+            "status": False,
+            "message": "Search error occurred.",
+            "properties_url": base_url,
+            "applied_filters": {}
+        }
+        
 @app.get("/unanswered-questions")
 async def get_unanswered_questions_endpoint():
     try:
