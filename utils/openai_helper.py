@@ -8,9 +8,7 @@ client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 
 async def query_to_filters(query: str) -> dict:
-    """
-    Use OpenAI to extract all possible filters for the /properties URL from a natural language query.
-    """
+   
     filter_keys = [
         "category", "propertyType", "configuration", "constructionStatus", "furnishing",
         "moreFilters", "saleType", "amenities", "minPrice", "maxPrice", "budget"
