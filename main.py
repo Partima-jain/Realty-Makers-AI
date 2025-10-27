@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
 import aiomysql
+import httpx
 
 
 from utils.database import (
@@ -48,32 +49,129 @@ async def answer_unanswered_question(request: AnswerUnansweredRequest):
         print(f"DB error (answer_unanswered_question): {e}")
         return {"status": "error", "detail": str(e)}
 
+async def check_property_exists(filters: dict) -> bool:
+    city = None
+    locality = None
+    state = None
+    min_price = filters.get("minPrice")
+    max_price = filters.get("maxPrice")
+    location = filters.get("location")
+    if location:
+        parts = [p.strip() for p in location.split(",")]
+        if len(parts) == 2:
+            locality, city = parts
+        elif len(parts) == 1:
+            city = parts[0]
+    state = filters.get("state")
+
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                "https://rm-be.perimattic.dev/api/submitlisting/getlisting/",
+                timeout=10
+            )
+            print("Response status code:", response.status_code)
+            if response.status_code == 404:
+                print("Error: Endpoint /api/submitlisting/getlisting not found (404). Check the backend URL or route.")
+                return False
+            if response.status_code != 200 and response.status_code != 304:
+                print(f"Error: Received status code {response.status_code} from property API")
+                return False
+            if response.headers.get("content-type", "").startswith("application/json"):
+                data = response.json()
+            else:
+                print(f"Error: Non-JSON response received: {response.text}")
+                return False
+            properties = data.get("listing", [])
+    except Exception as e:
+        print(f"Error checking property existence: {e}")
+        return False
+
+    def safe_lower(val):
+        return val.lower() if isinstance(val, str) else ""
+
+    def matches(prop):
+        if prop.get("property_status") != "Approved":
+            return False
+        if location and location.lower() not in safe_lower(prop.get("address", "")):
+            return False
+        if filters.get("saleType") and safe_lower(prop.get("sale_type")) != safe_lower(filters["saleType"]):
+            return False
+        if filters.get("category") and safe_lower(prop.get("project_type")) != safe_lower(filters["category"]):
+            return False
+        if filters.get("propertyType") and safe_lower(filters["propertyType"]) not in safe_lower(prop.get("project_title")):
+            return False
+        if filters.get("configuration") and safe_lower(filters["configuration"]) not in safe_lower(prop.get("property_title")):
+            return False
+        if filters.get("constructionStatus") and safe_lower(prop.get("status")) != safe_lower(filters["constructionStatus"]):
+            return False
+        if filters.get("furnishing") and safe_lower(prop.get("furnishing")) != safe_lower(filters["furnishing"]):
+            return False
+        if filters.get("transactionType") and safe_lower(prop.get("transaction_type")) != safe_lower(filters["transactionType"]):
+            return False
+        if filters.get("amenities"):
+            required_amenities = [a.strip().lower() for a in filters["amenities"].split(",")]
+            prop_amenities = safe_lower(prop.get("amenities"))
+            if not all(a in prop_amenities for a in required_amenities):
+                return False
+        price_str = prop.get("price")
+        try:
+            price = int(price_str) if price_str is not None and str(price_str).isdigit() else None
+        except Exception:
+            price = None
+        if min_price is not None:
+            try:
+                if price is None or price < int(min_price):
+                    return False
+            except Exception:
+                return False
+        if max_price is not None:
+            try:
+                if price is None or price > int(max_price):
+                    return False
+            except Exception:
+                return False
+        return True
+
+    filtered = [prop for prop in properties if matches(prop)]
+    print(f"Filtered properties count: {len(filtered)}")
+    return len(filtered) > 0
+
 @app.post("/search")
 async def search_properties(request: SearchRequest):
     try:
         filters = {}
         
         try:
-            
             filters = await query_to_filters(request.query)
             print(f"AI extracted filters: {filters}")
         except Exception as e:
             print(f"AI filter extraction error: {e}")
             filters = {}
-        
+
         if not filters:
             filters = parse_query_to_filters(request.query)
             print(f"Regex extracted filters: {filters}")
-        
+
+        url = build_properties_url(filters)
+        base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
+
         if filters:
-            url = build_properties_url(filters)
-            await store_answered_question(request.query)
-            
-            return {
-                "status": True,
-                "properties_url": url,
-                "applied_filters": filters
-            }
+            property_exists = await check_property_exists(filters)
+            if property_exists:
+                await store_answered_question(request.query)
+                return {
+                    "status": True,
+                    "properties_url": url,
+                    "applied_filters": filters
+                }
+            else:
+                return {
+                    "status": False,
+                    "properties_url": base_url,
+                    "applied_filters": filters,
+                    "answer": "No property is fulfilling this criteria. You can check available properties on https://rm-fe.perimattic.dev"
+                }
         else:
             conn = await get_db_connection()
             async with conn.cursor(aiomysql.DictCursor) as cur:
