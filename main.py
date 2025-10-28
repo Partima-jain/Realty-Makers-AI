@@ -33,6 +33,10 @@ class AnswerUnansweredRequest(BaseModel):
     question_id: int
     answer: str
 
+@app.get("/health")
+async def health_check():
+    return {"status": "healthy"}
+
 @app.post("/answer-unanswered")
 async def answer_unanswered_question(request: AnswerUnansweredRequest):
     try:

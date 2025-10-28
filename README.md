@@ -47,84 +47,68 @@ It supports property indexing, filter extraction (AI + fallback), unanswered que
 ### 1. `/search` (POST)
 **Description:**  
 Converts a natural language query into property filters and returns a frontend URL with those filters applied.  
-If no filters can be extracted, logs the question as unanswered and returns the base URL.
+- If filters are extracted and matching properties exist, returns the URL and filters.
+- If no matching properties, returns a message and the base URL.
+- If no filters can be extracted, logs the question as unanswered and returns the base URL.
 
 **Request Body:**
 ```json
 {
-  "query": "Show me 3 BHK flats in Bangalore under 1 crore"
+  "query": "3 BHK flat in Bangalore"
 }
 ```
-**Response (filters found):**
+**Response (matching properties found):**
 ```json
 {
   "status": true,
-  "results": [],
-  "properties_url": "https://rm-fe.perimattic.dev/properties?category=Residential&propertyType=Flat/apartment&configuration=3+BHK&minPrice=0&maxPrice=10000000&searchQuery=Bangalore",
+  "properties_url": "https://rm-fe.perimattic.dev/properties?propertyType=Flat&configuration=3%20BHK&searchQuery=Bangalore",
   "applied_filters": {
-    "category": "Residential",
-    "propertyType": "Flat/apartment",
+    "propertyType": "Flat",
     "configuration": "3 BHK",
-    "maxPrice": 10000000,
-    "searchQuery": "Bangalore"
+    "location": "Bangalore"
   }
+}
+```
+**Response (no matching properties):**
+```json
+{
+  "status": false,
+  "properties_url": "https://rm-fe.perimattic.dev/properties",
+  "applied_filters": {
+    "propertyType": "Flat",
+    "configuration": "3 BHK",
+    "location": "Bangalore"
+  },
+  "answer": "No property is fulfilling this criteria. You can check available properties on https://rm-fe.perimattic.dev"
 }
 ```
 **Response (no filters found):**
 ```json
 {
   "status": false,
-  "results": [],
   "properties_url": "https://rm-fe.perimattic.dev/properties",
   "applied_filters": {},
-  "message": "No relevant filters could be extracted from your query. Your question has been logged for review."
-}
-```
-**If a previous answer exists for the same question:**
-```json
-{
-  "status": true,
-  "results": [],
-  "properties_url": "https://rm-fe.perimattic.dev/properties",
-  "applied_filters": {},
-  "answer": "Your custom answer here."
+  "answer": "No relevant properties found. Your question has been logged for our team to review."
 }
 ```
 
-### 2. `/unanswered-questions` (GET)
-**Description:** Get all unanswered questions (visible to admin)  
-**Response:**  
+### 2. `/health` (GET)
+Returns a simple health check response:
 ```json
-{ "questions": [ { "id": 1, "question": "...", "answered": 0, "answer": "..." } ] }
+{ "status": "ok" }
 ```
 
-### 3. `/answer-unanswered` (POST)
-**Description:** Upsert an answer for an unanswered question  
-**Request Body:**
-```json
-{
-  "question_id": 1,
-  "answer": "This is the answer to the question."
-}
-```
-**Response:**  
-```json
-{ "status": "success", "id": 1 }
-```
+### 3. `/unanswered-questions` (GET)
+Get all unanswered questions (visible to admin).
 
-### 4. `/hide-unanswered-question/{question_id}` (POST)
-**Description:** Hide an unanswered question from admin view (does not delete from DB)  
-**Response:**  
-```json
-{ "status": "success", "id": 1 }
-```
+### 4. `/answer-unanswered` (POST)
+Upsert an answer for an unanswered question.
 
-### 5. `/suggested-questions` (GET)
-**Description:** Get the 3 most asked questions (suggested for users)  
-**Response:**  
-```json
-{ "suggested_questions": [ { "question": "...", "count": 5 }, ... ] }
-```
+### 5. `/hide-unanswered-question/{question_id}` (POST)
+Hide an unanswered question from admin view (does not delete from DB).
+
+### 6. `/suggested-questions` (GET)
+Get the 3 most asked questions (suggested for users).
 
 ---
 
