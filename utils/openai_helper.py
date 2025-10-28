@@ -119,6 +119,9 @@ If user mentions a known city/locality, add location."""
         
         filters = json.loads(result_text)
 
+        def normalize_filter_value(val):
+            return val.lower().replace(" or ", ",",).strip() if isinstance(val, str) else val
+
         property_type_map = {
             "flat": "Flat/apartment",
             "apartment": "Flat/apartment",
@@ -132,8 +135,11 @@ If user mentions a known city/locality, add location."""
             "villa": "Villa",
             "farm house": "Farm House"
         }
+        for k in list(filters.keys()):
+            filters[k] = normalize_filter_value(filters[k])
+
         if "propertyType" in filters:
-            val = filters["propertyType"].lower().strip()
+            val = filters["propertyType"]
             mapped_types = []
             for part in [v.strip() for v in val.split(",")]:
                 mapped = property_type_map.get(part)

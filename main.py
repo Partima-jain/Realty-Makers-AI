@@ -99,29 +99,50 @@ async def check_property_exists(filters: dict) -> bool:
             return False
         if location and location.lower() not in safe_lower(prop.get("address", "")):
             return False
-        if filters.get("saleType") and safe_lower(prop.get("sale_type")) != safe_lower(filters["saleType"]):
-            return False
-        if filters.get("category") and safe_lower(prop.get("project_type")) != safe_lower(filters["category"]):
-            return False
-        if filters.get("propertyType") and safe_lower(filters["propertyType"]) not in safe_lower(prop.get("project_title")):
-            return False
+        if filters.get("saleType"):
+            sale_types = [t.strip().lower() for t in filters["saleType"].split(",")]
+            if not any(sale_type == safe_lower(prop.get("sale_type")) for sale_type in sale_types):
+                return False
+        if filters.get("category"):
+            categories = [c.strip().lower() for c in filters["category"].split(",")]
+            if not any(category == safe_lower(prop.get("project_type")) for category in categories):
+                return False
+        if filters.get("propertyType"):
+            property_types = [pt.strip().lower() for pt in filters["propertyType"].split(",")]
+            if not any(pt in safe_lower(prop.get("project_title")) for pt in property_types):
+                return False
         if filters.get("configuration"):
             import re
-            config_match = re.search(r'(\d+)\s*bhk', filters["configuration"].lower())
-            config_bedrooms = config_match.group(1) if config_match else None
+            config_values = [cfg.strip().lower() for cfg in filters["configuration"].split(",")]
             prop_bedrooms = str(prop.get("bedrooms")) if prop.get("bedrooms") is not None else None
-            if config_bedrooms and prop_bedrooms and config_bedrooms != prop_bedrooms:
+            config_match_any = False
+            for config in config_values:
+                config_match = re.search(r'(\d+)\s*bhk', config)
+                config_bedrooms = config_match.group(1) if config_match else None
+                if config_bedrooms and prop_bedrooms and config_bedrooms == prop_bedrooms:
+                    config_match_any = True
+                    break
+                if config in safe_lower(prop.get("property_title", "")):
+                    config_match_any = True
+                    break
+            if not config_match_any:
                 return False
-        if filters.get("constructionStatus") and safe_lower(prop.get("status")) != safe_lower(filters["constructionStatus"]):
-            return False
-        if filters.get("furnishing") and safe_lower(prop.get("furnishing")) != safe_lower(filters["furnishing"]):
-            return False
-        if filters.get("transactionType") and safe_lower(prop.get("transaction_type")) != safe_lower(filters["transactionType"]):
-            return False
+        if filters.get("constructionStatus"):
+            statuses = [s.strip().lower() for s in filters["constructionStatus"].split(",")]
+            if not any(status == safe_lower(prop.get("status")) for status in statuses):
+                return False
+        if filters.get("furnishing"):
+            furnishings = [f.strip().lower() for f in filters["furnishing"].split(",")]
+            if not any(furnishing == safe_lower(prop.get("furnishing")) for furnishing in furnishings):
+                return False
+        if filters.get("transactionType"):
+            transaction_types = [t.strip().lower() for t in filters["transactionType"].split(",")]
+            if not any(tt == safe_lower(prop.get("transaction_type")) for tt in transaction_types):
+                return False
         if filters.get("amenities"):
             required_amenities = [a.strip().lower() for a in filters["amenities"].split(",")]
             prop_amenities = safe_lower(prop.get("amenities"))
-            if not all(a in prop_amenities for a in required_amenities):
+            if not any(a in prop_amenities for a in required_amenities):
                 return False
         price_str = prop.get("price")
         try:
