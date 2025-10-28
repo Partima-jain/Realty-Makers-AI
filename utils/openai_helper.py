@@ -44,7 +44,7 @@ async def query_to_filters(query: str) -> dict:
     example_url = (
         "https://rm-fe.perimattic.dev/properties?"
         "category=Residential,Commercial&"
-        "propertyType=Flat/apartment,Commercial Office Space,Plot/land,Independent House,Warehouse/ Godown,Villa&"
+        "propertyType=Flat/apartment,Commercial Office Space,Plot/land,Independent House,Warehouse/ Godown,Villa,Farm House&"
         "configuration=3 BHK,2 BHK,1 BHK,4 BHK&"
         "constructionStatus=Ready To Move,Under Construction&"
         "furnishing=Furnished,Semi Furnished,Unfurnished&"
@@ -60,22 +60,22 @@ You are a property search assistant. Extract ONLY filters that are EXPLICITLY me
 User Query: "{query}"
 
 CRITICAL RULES:
-1. DO NOT infer or assume any filters that aren't explicitly mentioned
+1. DO NOT infer or assume any filters that aren't explicitly and clearly mentioned
 2. Category (Residential/Commercial) should ONLY be added if those exact words appear
 3. Price filters should ONLY be added if numbers with crore/lakh/rupees are mentioned
 4. NO default or assumed values
 5. If user just mentions "flat" or "apartment", only add propertyType, don't assume it's Residential
 6. Location must be a real specific existing city/area name
 7. Only include filters that match the user's exact words
-8. If user mentions "3 BHK", add configuration: "3 BHK"
+8. If user mentions "3 BHK", add configuration: "3 BHK" (do NOT include any prefix/suffix like 'Cozy', 'Spacious', etc. Only the number and 'BHK')
 9. If user mentions a known specific existing city/locality, add location
 
 Examples:
-Query: "3 BHK flat in Bangalore"
+Query: "3 BHK flat in Hyderabad"
 Valid Response: {{
     "propertyType": "Flat/apartment",
     "configuration": "3 BHK",
-    "location": "Bangalore"
+    "location": "Hyderabad"
 }}
 
 Query: "residential properties under 1 crore"
@@ -118,7 +118,34 @@ If user mentions a known city/locality, add location."""
         result_text = result_text.strip()
         
         filters = json.loads(result_text)
-        
+
+        property_type_map = {
+            "flat": "Flat/apartment",
+            "apartment": "Flat/apartment",
+            "plot": "Plot/land",
+            "land": "Plot/land",
+            "commercial office space": "Commercial Office Space",
+            "office": "Commercial Office Space",
+            "independent house": "Independent House",
+            "warehouse": "Warehouse/ Godown",
+            "godown": "Warehouse/ Godown",
+            "villa": "Villa",
+            "farm house": "Farm House"
+        }
+        if "propertyType" in filters:
+            val = filters["propertyType"].lower().strip()
+            mapped_types = []
+            for part in [v.strip() for v in val.split(",")]:
+                mapped = property_type_map.get(part)
+                if mapped and mapped not in mapped_types:
+                    mapped_types.append(mapped)
+                elif part in property_type_map.values() and part not in mapped_types:
+                    mapped_types.append(part)
+            if mapped_types:
+                filters["propertyType"] = ",".join(mapped_types)
+            else:
+                filters["propertyType"] = filters["propertyType"]
+
         if "location" in filters:
             loc = filters["location"].lower()
             invalid_location_terms = [
@@ -157,4 +184,3 @@ If user mentions a known city/locality, add location."""
     except Exception as e:
         print(f"AI filter extraction error: {e}")
         return {}
-       
