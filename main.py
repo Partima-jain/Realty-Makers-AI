@@ -105,8 +105,13 @@ async def check_property_exists(filters: dict) -> bool:
             return False
         if filters.get("propertyType") and safe_lower(filters["propertyType"]) not in safe_lower(prop.get("project_title")):
             return False
-        if filters.get("configuration") and safe_lower(filters["configuration"]) not in safe_lower(prop.get("property_title")):
-            return False
+        if filters.get("configuration"):
+            import re
+            config_match = re.search(r'(\d+)\s*bhk', filters["configuration"].lower())
+            config_bedrooms = config_match.group(1) if config_match else None
+            prop_bedrooms = str(prop.get("bedrooms")) if prop.get("bedrooms") is not None else None
+            if config_bedrooms and prop_bedrooms and config_bedrooms != prop_bedrooms:
+                return False
         if filters.get("constructionStatus") and safe_lower(prop.get("status")) != safe_lower(filters["constructionStatus"]):
             return False
         if filters.get("furnishing") and safe_lower(prop.get("furnishing")) != safe_lower(filters["furnishing"]):
