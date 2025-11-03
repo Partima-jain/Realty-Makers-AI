@@ -1,11 +1,12 @@
 import os
+import asyncio  # <-- Add this import
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
 import aiomysql
 import httpx
-
+from openai import OpenAI
 
 from utils.database import (
     get_db_connection,log_unanswered_question
@@ -167,72 +168,132 @@ async def check_property_exists(filters: dict) -> bool:
     print(f"Filtered properties count: {len(filtered)}")
     return len(filtered) > 0
 
+openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+
+async def classify_query(query: str) -> str:
+    prompt = f"""
+Classify the following user query as one of:
+- "property_search" (if the user is searching for any kind of property in any way)
+- "general_question" (if the user is asking a general question not related to property search)
+- "unanswerable" (if the question is very specific, wrong, or cannot be answered by GPT or anyone)
+
+Query: "{query}"
+
+Return only one of: property_search, general_question, unanswerable.
+"""
+    try:
+        response = await asyncio.to_thread(
+            openai_client.chat.completions.create,
+            model="gpt-3.5-turbo",
+            messages=[
+                {"role": "system", "content": "Classify user queries for property chatbot."},
+                {"role": "user", "content": prompt}
+            ],
+            max_tokens=10,
+            temperature=0,
+        )
+        result = response.choices[0].message.content.strip().lower()
+        return result
+    except Exception as e:
+        print(f"Classification error: {e}")
+        return "unanswerable"
+
+async def get_general_answer(query: str) -> str:
+    prompt = f"""
+You are an expert assistant. Answer the following general question in a concise and helpful way:
+
+Question: "{query}"
+"""
+    try:
+        response = await asyncio.to_thread(
+            openai_client.chat.completions.create,
+            model="gpt-3.5-turbo",
+            messages=[
+                {"role": "system", "content": "You are a helpful assistant for general questions."},
+                {"role": "user", "content": prompt}
+            ],
+            max_tokens=200,
+            temperature=0.7,
+        )
+        return response.choices[0].message.content.strip()
+    except Exception as e:
+        print(f"General answer error: {e}")
+        return "Sorry, I couldn't answer your question."
+
 @app.post("/search")
 async def search_properties(request: SearchRequest):
     try:
         filters = {}
-        
-        try:
-            filters = await query_to_filters(request.query)
-            print(f"AI extracted filters: {filters}")
-        except Exception as e:
-            print(f"AI filter extraction error: {e}")
-            filters = {}
+        query_type = await classify_query(request.query)
+        print(f"Query classified as: {query_type}")
 
-        if not filters:
-            filters = parse_query_to_filters(request.query)
-            print(f"Regex extracted filters: {filters}")
+        if query_type == "property_search":
+            try:
+                filters = await query_to_filters(request.query)
+                print(f"AI extracted filters: {filters}")
+            except Exception as e:
+                print(f"AI filter extraction error: {e}")
+                filters = {}
 
-        url = build_properties_url(filters)
-        base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
+            if not filters:
+                filters = parse_query_to_filters(request.query)
+                print(f"Regex extracted filters: {filters}")
 
-        if filters:
-            property_exists = await check_property_exists(filters)
-            if property_exists:
-                await store_answered_question(request.query)
-                return {
-                    "status": True,
-                    "properties_url": url,
-                    "applied_filters": filters
-                }
-            else:
-                return {
-                    "status": False,
-                    "properties_url": base_url,
-                    "applied_filters": filters,
-                    "answer": "No property is fulfilling this criteria. You can check available properties on https://rm-fe.perimattic.dev"
-                }
-        else:
-            conn = await get_db_connection()
-            async with conn.cursor(aiomysql.DictCursor) as cur:
-                await cur.execute(
-                    "SELECT answer FROM unanswered_questions WHERE question=%s AND answered=1 LIMIT 1",
-                    (request.query,)
-                )
-                row = await cur.fetchone()
-            conn.close()
-            
+            url = build_properties_url(filters)
             base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
-            
-            if row and row.get("answer"):
-                return {
-                    "status": True,
-                    "properties_url": base_url,
-                    "applied_filters": {},
-                    "answer": row["answer"]
-                }
+
+            if filters:
+                property_exists = await check_property_exists(filters)
+                if property_exists:
+                    await store_answered_question(request.query)
+                    return {
+                        "status": True,
+                        "properties_url": url,
+                        "applied_filters": filters
+                    }
+                else:
+                    return {
+                        "status": False,
+                        "properties_url": base_url,
+                        "applied_filters": filters,
+                        "answer": "No property is fulfilling this criteria. You can check available properties on https://rm-fe.perimattic.dev"
+                    }
             else:
-                await log_unanswered_question(request.query)
-                
-                
-                
-                return {
-                    "status": False,
-                    "properties_url": base_url,
-                    "applied_filters": {},
-                    "answer": "No relevant properties found. Your question has been logged for our team to review."
-                }
-    
+                query_type = "unanswerable"
+
+        if query_type == "general_question":
+            answer = await get_general_answer(request.query)
+            return {
+                "status": True,
+                "properties_url": os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties",
+                "applied_filters": {},
+                "answer": answer
+            }
+
+        conn = await get_db_connection()
+        async with conn.cursor(aiomysql.DictCursor) as cur:
+            await cur.execute(
+                "SELECT answer FROM unanswered_questions WHERE question=%s AND answered=1 LIMIT 1",
+                (request.query,)
+            )
+            row = await cur.fetchone()
+        conn.close()
+        base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
+        if row and row.get("answer"):
+            return {
+                "status": True,
+                "properties_url": base_url,
+                "applied_filters": {},
+                "answer": row["answer"]
+            }
+        else:
+            await log_unanswered_question(request.query)
+            return {
+                "status": False,
+                "properties_url": base_url,
+                "applied_filters": {},
+                "answer": "No relevant properties found. Your question has been logged for our team to review."
+            }
     except Exception as e:
         print(f"Search error: {e}")
         base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"

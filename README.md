@@ -46,10 +46,10 @@ It supports property indexing, filter extraction (AI + fallback), unanswered que
 
 ### 1. `/search` (POST)
 **Description:**  
-Converts a natural language query into property filters and returns a frontend URL with those filters applied.  
-- If filters are extracted and matching properties exist, returns the URL and filters.
-- If no matching properties, returns a message and the base URL.
-- If no filters can be extracted, logs the question as unanswered and returns the base URL.
+Handles three types of queries:
+- **Property search:** If the query is related to property search, extracts filters and returns a property URL if matching properties exist.
+- **General question:** If the query is a general question (e.g. "What is the weather in Bangalore?"), uses GPT to answer.
+- **Unanswerable:** If the query is too specific, wrong, or cannot be answered, checks for an admin answer or logs as unanswered.
 
 **Request Body:**
 ```json
@@ -57,7 +57,7 @@ Converts a natural language query into property filters and returns a frontend U
   "query": "3 BHK flat in Bangalore"
 }
 ```
-**Response (matching properties found):**
+**Response (property search, matching properties found):**
 ```json
 {
   "status": true,
@@ -69,7 +69,7 @@ Converts a natural language query into property filters and returns a frontend U
   }
 }
 ```
-**Response (no matching properties):**
+**Response (property search, no matching properties):**
 ```json
 {
   "status": false,
@@ -82,7 +82,16 @@ Converts a natural language query into property filters and returns a frontend U
   "answer": "No property is fulfilling this criteria. You can check available properties on https://rm-fe.perimattic.dev"
 }
 ```
-**Response (no filters found):**
+**Response (general question):**
+```json
+{
+  "status": true,
+  "properties_url": "https://rm-fe.perimattic.dev/properties",
+  "applied_filters": {},
+  "answer": "Bangalore is a city in southern India known for its pleasant weather and IT industry."
+}
+```
+**Response (unanswerable):**
 ```json
 {
   "status": false,
@@ -95,7 +104,7 @@ Converts a natural language query into property filters and returns a frontend U
 ### 2. `/health` (GET)
 Returns a simple health check response:
 ```json
-{ "status": "ok" }
+{ "status": "healthy" }
 ```
 
 ### 3. `/unanswered-questions` (GET)
@@ -115,7 +124,8 @@ Get the 3 most asked questions (suggested for users).
 ## Notes
 
 - The `/search` endpoint uses OpenAI for robust filter extraction, with a regex fallback if AI is unavailable.
-- If no filters are found, the query is logged as unanswered for admin review.
+- General questions are answered using GPT.
+- If no filters are found and the question is not answerable, it is logged for admin review.
 - If a question is answered by admin, the same answer is returned for future identical queries.
 - Suggested questions are shown to users based on most asked questions.
 - Make sure your Pinecone index dimension matches the embedding model (1536 for `text-embedding-ada-002`).

@@ -69,6 +69,7 @@ CRITICAL RULES:
 7. Only include filters that match the user's exact words
 8. If user mentions "3 BHK", add configuration: "3 BHK" (do NOT include any prefix/suffix like 'Cozy', 'Spacious', etc. Only the number and 'BHK')
 9. If user mentions a known specific existing city/locality, add location
+10. filter values can only be from any of the values from {example_url}
 
 Examples:
 Query: "3 BHK flat in Hyderabad"
