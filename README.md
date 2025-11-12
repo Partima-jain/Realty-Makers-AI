@@ -5,10 +5,13 @@
 Realty-Makers-AI is a FastAPI-based backend for property search that understands natural language queries and converts them into accurate property filters and URLs for your frontend.  
 It supports property indexing, filter extraction (AI + fallback), unanswered question logging, admin answering, and suggested questions.
 
+It also includes a comprehensive **Embedding API** for managing Pinecone vector database operations with OpenAI embeddings.
+
 ---
 
 ## How to Run
 
+### Main Application
 1. **Clone the repository**
 2. **Install dependencies**
    ```bash
@@ -16,12 +19,18 @@ It supports property indexing, filter extraction (AI + fallback), unanswered que
    ```
 3. **Set up `.env` file**  
    Copy `.env.example` to `.env` and fill in all required values (see below).
-4. **Start the server**
+4. **Start the main server**
    ```bash
    uvicorn main:app --host 0.0.0.0 --port 8000 --reload
    ```
-   - Default host: `0.0.0.0`
-   - Default port: `8000`
+
+### Embedding API
+1. **Start the embedding API server**
+   ```bash
+   uvicorn embedding_api:app --host 0.0.0.0 --port 8001 --reload
+   ```
+   - Main API: `http://localhost:8000`
+   - Embedding API: `http://localhost:8001`
 
 ---
 
@@ -35,14 +44,121 @@ It supports property indexing, filter extraction (AI + fallback), unanswered que
 | DB_DATABASE          | MySQL database name                         |
 | DB_PORT              | MySQL port (default: 3306)                  |
 | FRONTEND_BASE_URL    | Frontend base URL for property links        |
-| PINECONE_API_KEY     | Pinecone API key                            |
-| PINECONE_ENV         | Pinecone region (e.g. `us-east-1`)          |
-| PINECONE_INDEX       | Pinecone index name                         |
 | OPENAI_API_KEY       | OpenAI API key                              |
+| PINECONE_API_KEY     | Pinecone API key                            |
+| PINECONE_INDEX_NAME  | Pinecone index name (optional)              |
 
 ---
 
-## API Endpoints
+## Embedding API Process Flow
+
+### 1. Complete Pipeline (Recommended)
+```bash
+POST /pipeline/run?file_path=/path/to/realty_makers.json
+```
+This runs the complete process:
+- Creates Pinecone index (if needed)
+- Loads Q&A data
+- Generates OpenAI embeddings  
+- Upserts vectors to Pinecone
+
+### 2. Step-by-Step Process
+
+#### Step 1: Index Management
+```bash
+# Get index information
+GET /index/info
+
+# Create index
+POST /index/create
+
+# Delete index (if needed)
+DELETE /index/delete
+```
+
+#### Step 2: Data Loading
+```bash
+# Load from file path
+POST /data/load
+{
+  "file_path": "/path/to/realty_makers.json"
+}
+
+# Or upload file directly
+POST /data/upload
+# Upload JSON file
+```
+
+#### Step 3: Generate Embeddings
+```bash
+POST /embeddings/generate
+# Send Q&A data array
+```
+
+#### Step 4: Upsert to Pinecone
+```bash
+POST /embeddings/upsert
+{
+  "file_path": "/path/to/realty_makers.json",
+  "batch_size": 100
+}
+```
+
+#### Step 5: Monitor Progress
+```bash
+# Check upsert status
+GET /embeddings/upsert/status
+
+# Reset status
+POST /embeddings/upsert/reset
+```
+
+### 3. Query Operations
+```bash
+# Query embeddings
+POST /query
+{
+  "query": "What services do you offer?",
+  "top_k": 3,
+  "score_threshold": 0.7
+}
+
+# Get best answer
+POST /query/best
+{
+  "query": "What is APM Realty Makers?",
+  "score_threshold": 0.6
+}
+```
+
+---
+
+## Embedding API Endpoints
+
+### Index Management
+- `GET /index/info` - Get index information and stats
+- `POST /index/create` - Create Pinecone index
+- `DELETE /index/delete` - Delete Pinecone index
+
+### Data Operations  
+- `POST /data/load` - Load Q&A data from file path
+- `POST /data/upload` - Upload JSON file with Q&A data
+- `POST /embeddings/generate` - Generate embeddings for data
+- `POST /embeddings/upsert` - Upsert vectors to Pinecone (background task)
+
+### Pipeline Operations
+- `POST /pipeline/run` - Run complete pipeline (background task)
+- `GET /embeddings/upsert/status` - Get upsert progress status
+- `POST /embeddings/upsert/reset` - Reset upsert status
+
+### Query Operations
+- `POST /query` - Query embeddings with filters
+- `POST /query/best` - Get single best answer
+- `GET /health` - Health check
+
+---
+
+## Main API Endpoints
 
 ### 1. `/search` (POST)
 **Description:**  
@@ -121,14 +237,64 @@ Get the 3 most asked questions (suggested for users).
 
 ---
 
+## Process Monitoring
+
+The embedding upsert process provides real-time status updates:
+
+```json
+{
+  "status": "processing",
+  "progress": 70,
+  "message": "Upserting vectors to Pinecone...",
+  "details": {
+    "loaded_count": 160,
+    "embeddings_generated": 158,
+    "failed_embeddings": 2
+  }
+}
+```
+
+Status values:
+- `idle` - No process running
+- `processing` - Upsert in progress  
+- `completed` - Successfully completed
+- `failed` - Process failed
+
+---
+
+## Usage Examples
+
+### Complete Pipeline
+```bash
+curl -X POST "http://localhost:8001/pipeline/run?file_path=/Users/partimajain/Desktop/Perimattic/Realty-Makers-AI/realty_makers.json"
+```
+
+### Query Best Answer
+```bash
+curl -X POST "http://localhost:8001/query/best" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "What is APM Realty Makers?"}'
+```
+
+### Check Progress
+```bash
+curl -X GET "http://localhost:8001/embeddings/upsert/status"
+```
+
+---
+
+## Cost Considerations
+
+OpenAI text-embedding-3-small pricing:
+- $0.00002 per 1K tokens
+- Estimated cost for 160 Q&A pairs: ~$0.01-0.02
+
+---
+
 ## Notes
 
 - The `/search` endpoint uses OpenAI for robust filter extraction, with a regex fallback if AI is unavailable.
-- General questions are answered using GPT.
-- If no filters are found and the question is not answerable, it is logged for admin review.
-- If a question is answered by admin, the same answer is returned for future identical queries.
-- Suggested questions are shown to users based on most asked questions.
-- Make sure your Pinecone index dimension matches the embedding model (1536 for `text-embedding-ada-002`).
+- All embedding operations use OpenAI's text-embedding-3-small model (1536 dimensions)
+- Upsert operations run as background tasks to prevent API timeouts
+- Progress monitoring allows real-time tracking of long-running operations
 - For production, secure your `.env` and API keys.
-
----

@@ -1,12 +1,18 @@
 import os
-import asyncio  # <-- Add this import
-from fastapi import FastAPI
+import asyncio
+import json
+import tempfile
+from typing import List, Dict, Any, Optional
+from fastapi import FastAPI, HTTPException, UploadFile, File, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
 import aiomysql
 import httpx
 from openai import OpenAI
+from pinecone import Pinecone, ServerlessSpec
+from tqdm import tqdm
+import time
 
 from utils.database import (
     get_db_connection,log_unanswered_question
@@ -17,7 +23,7 @@ from utils.parsing import parse_query_to_filters,build_properties_url
 
 load_dotenv()
 
-app = FastAPI()
+app = FastAPI(title="Realty Makers API", version="1.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -27,12 +33,343 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+openai_client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+
+pinecone_client = None
+if os.getenv("PINECONE_API_KEY"):
+    pinecone_client = Pinecone(api_key=os.getenv("PINECONE_API_KEY"))
+
+upsert_progress = {
+    "status": "idle",
+    "progress": 0,
+    "message": "",
+    "details": {}
+}
+
 class SearchRequest(BaseModel):
     query: str
+    category: Optional[str] = None
 
 class AnswerUnansweredRequest(BaseModel):
     question_id: int
     answer: str
+
+class QueryRequest(BaseModel):
+    query: str
+    top_k: int = 3
+    score_threshold: float = 0.7
+
+class UpsertRequest(BaseModel):
+    file_path: str
+    batch_size: int = 100
+
+class IndexConfig(BaseModel):
+    index_name: str
+    dimension: int = 1536
+
+def transform_query_for_search(query: str) -> str:
+    import re
+    transformed = query
+    
+    replacements = {
+        r'\byou\b': 'APM Realty Makers',
+        r'\byour\b': 'APM Realty Makers\'',
+        r'\bYou\b': 'APM Realty Makers',
+        r'\bYour\b': 'APM Realty Makers\'',
+    }
+    
+    for pattern, replacement in replacements.items():
+        transformed = re.sub(pattern, replacement, transformed)
+    
+    return transformed
+
+def transform_answer_for_response(answer: str) -> str:
+    if not answer:
+        return answer
+        
+    transformed = answer
+    
+    replacements = {
+        'APM Realty Makers ': 'We ',
+        'APM Realty Makers\'': 'Our',
+        'APM Realty Makers,': 'We,',
+        'APM Realty Makers.': 'We.',
+        'APM Realty Makers?': 'We?',
+        'APM Realty Makers!': 'We!',
+        'APM Realty Makers;': 'We;',
+        'APM Realty Makers:': 'We:',
+    }
+    
+    if transformed.startswith('APM Realty Makers '):
+        transformed = 'We ' + transformed[18:]
+    elif transformed.startswith('APM Realty Makers\''):
+        transformed = 'Our' + transformed[18:]
+    
+    for old, new in replacements.items():
+        transformed = transformed.replace(old, new)
+    
+    return transformed
+
+async def search_knowledge_base(query: str) -> Optional[str]:
+    if not embedding_service:
+        return None
+    
+    try:
+        result = embedding_service.get_best_answer(query, score_threshold=0.4)
+        
+        if result and result.get('similarity_score', 0) >= 0.4:
+            answer = result.get('answer', '')
+            transformed_answer = transform_answer_for_response(answer)
+            print(f"Knowledge base match found with score: {result.get('similarity_score', 0):.3f}")
+            return transformed_answer
+        
+        transformed_query = transform_query_for_search(query)
+        print(f"No results with original query, trying transformed: {transformed_query}")
+        
+        result = embedding_service.get_best_answer(transformed_query, score_threshold=0.4)
+        
+        if result and result.get('similarity_score', 0) >= 0.4:
+            answer = result.get('answer', '')
+            transformed_answer = transform_answer_for_response(answer)
+            print(f"Knowledge base match found with transformed query, score: {result.get('similarity_score', 0):.3f}")
+            return transformed_answer
+        
+        print("No relevant answer found in knowledge base")
+        return None
+            
+    except Exception as e:
+        print(f"Knowledge base search error: {e}")
+        return None
+
+class EmbeddingService:
+    def __init__(self, pinecone_api_key: str, openai_api_key: str, index_name: str = "realty-makers-qa"):
+        self.pc = Pinecone(api_key=pinecone_api_key)
+        self.openai_client = OpenAI(api_key=openai_api_key)
+        self.index_name = index_name
+        self.embedding_model = "text-embedding-3-small"
+        self.dimension = 1536
+        
+    def get_index_info(self) -> Dict[str, Any]:
+        try:
+            index = self.pc.Index(self.index_name)
+            stats = index.describe_index_stats()
+            return {
+                "exists": True,
+                "name": self.index_name,
+                "dimension": self.dimension,
+                "total_vectors": stats.total_vector_count,
+                "namespaces": stats.namespaces
+            }
+        except Exception as e:
+            return {
+                "exists": False,
+                "name": self.index_name,
+                "error": str(e)
+            }
+    
+    def create_index(self) -> Dict[str, Any]:
+        try:
+            if self.index_name in [index.name for index in self.pc.list_indexes()]:
+                return {
+                    "success": False,
+                    "message": f"Index {self.index_name} already exists"
+                }
+            
+            self.pc.create_index(
+                name=self.index_name,
+                dimension=self.dimension,
+                metric='cosine',
+                spec=ServerlessSpec(
+                    cloud='aws',
+                    region='us-east-1'
+                )
+            )
+            
+            return {
+                "success": True,
+                "message": f"Index {self.index_name} created successfully",
+                "index_name": self.index_name,
+                "dimension": self.dimension
+            }
+        except Exception as e:
+            return {
+                "success": False,
+                "message": f"Failed to create index: {str(e)}"
+            }
+    
+    def delete_index(self) -> Dict[str, Any]:
+        try:
+            self.pc.delete_index(self.index_name)
+            return {
+                "success": True,
+                "message": f"Index {self.index_name} deleted successfully"
+            }
+        except Exception as e:
+            return {
+                "success": False,
+                "message": f"Failed to delete index: {str(e)}"
+            }
+    
+    def generate_embedding(self, text: str) -> List[float]:
+        try:
+            response = self.openai_client.embeddings.create(
+                input=text,
+                model=self.embedding_model
+            )
+            return response.data[0].embedding
+        except Exception as e:
+            raise Exception(f"Failed to generate embedding: {str(e)}")
+    
+    def load_data(self, file_path: str) -> Dict[str, Any]:
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            return {
+                "success": True,
+                "data": data,
+                "count": len(data),
+                "message": f"Loaded {len(data)} Q&A pairs"
+            }
+        except Exception as e:
+            return {
+                "success": False,
+                "message": f"Failed to load data: {str(e)}"
+            }
+    
+    def process_embeddings(self, qa_data: List[Dict[str, Any]]) -> Dict[str, Any]:
+        try:
+            vectors = []
+            failed_embeddings = []
+            
+            for i, qa_item in enumerate(qa_data):
+                try:
+                    question = qa_item['question']
+                    answer = qa_item['answer']
+                    
+                    combined_text = f"Question: {question}\nAnswer: {answer}"
+                    
+                    embedding = self.generate_embedding(combined_text)
+                    
+                    vector = {
+                        'id': f"qa_{i}",
+                        'values': embedding,
+                        'metadata': {
+                            'question': question,
+                            'answer': answer,
+                            'text_length': len(combined_text),
+                            'embedding_model': self.embedding_model,
+                            'created_at': time.time()
+                        }
+                    }
+                    vectors.append(vector)
+                    
+                except Exception as e:
+                    failed_embeddings.append({
+                        "index": i,
+                        "question": qa_item.get('question', 'Unknown'),
+                        "error": str(e)
+                    })
+            
+            return {
+                "success": True,
+                "vectors": vectors,
+                "total_processed": len(vectors),
+                "failed_count": len(failed_embeddings),
+                "failed_embeddings": failed_embeddings,
+                "message": f"Generated {len(vectors)} embeddings successfully"
+            }
+            
+        except Exception as e:
+            return {
+                "success": False,
+                "message": f"Failed to process embeddings: {str(e)}"
+            }
+    
+    def upsert_vectors(self, vectors: List[Dict[str, Any]], batch_size: int = 100) -> Dict[str, Any]:
+        try:
+            index = self.pc.Index(self.index_name)
+            
+            total_upserted = 0
+            failed_batches = []
+            
+            for i in range(0, len(vectors), batch_size):
+                try:
+                    batch = vectors[i:i + batch_size]
+                    upsert_response = index.upsert(vectors=batch)
+                    total_upserted += upsert_response.upserted_count
+                except Exception as e:
+                    failed_batches.append({
+                        "batch_start": i,
+                        "batch_end": min(i + batch_size, len(vectors)),
+                        "error": str(e)
+                    })
+            
+            return {
+                "success": True,
+                "total_upserted": total_upserted,
+                "total_vectors": len(vectors),
+                "failed_batches": failed_batches,
+                "message": f"Upserted {total_upserted} vectors successfully"
+            }
+            
+        except Exception as e:
+            return {
+                "success": False,
+                "message": f"Failed to upsert vectors: {str(e)}"
+            }
+    
+    def query_embeddings(self, query: str, top_k: int = 3, score_threshold: float = 0.5) -> Dict[str, Any]:
+        try:
+            if query.strip() == "":
+                query = query.replace("you","APM Realty Makers")
+            query_embedding = self.generate_embedding(query)
+            
+            index = self.pc.Index(self.index_name)
+            results = index.query(
+                vector=query_embedding,
+                top_k=top_k,
+                include_metadata=True,
+                include_values=False
+            )
+            
+            relevant_results = []
+            for match in results['matches']:
+                if match['score'] >= score_threshold:
+                    relevant_results.append({
+                        'question': match['metadata']['question'],
+                        'answer': match['metadata']['answer'],
+                        'similarity_score': match['score'],
+                        'id': match['id']
+                    })
+            
+            return {
+                "success": True,
+                "query": query,
+                "results": relevant_results,
+                "total_results": len(relevant_results),
+                "message": f"Found {len(relevant_results)} relevant results"
+            }
+            
+        except Exception as e:
+            return {
+                "success": False,
+                "message": f"Failed to query embeddings: {str(e)}"
+            }
+    
+    def get_best_answer(self, query: str, score_threshold: float = 0.4) -> Optional[Dict[str, Any]]:
+        """Get best answer for a query"""
+        result = self.query_embeddings(query, top_k=1, score_threshold=score_threshold)
+        if result["success"] and result["results"]:
+            return result["results"][0]
+        return None
+
+embedding_service = None
+if pinecone_client and os.getenv("PINECONE_API_KEY"):
+    embedding_service = EmbeddingService(
+        pinecone_api_key=os.getenv("PINECONE_API_KEY"),
+        openai_api_key=os.getenv("OPENAI_API_KEY"),
+        index_name=os.getenv("PINECONE_INDEX_NAME", "realty-makers-qa")
+    )
 
 @app.get("/health")
 async def health_check():
@@ -220,6 +557,39 @@ Question: "{query}"
         print(f"General answer error: {e}")
         return "Sorry, I couldn't answer your question."
 
+async def store_answered_question_with_category(query: str, category: str = "general"):
+    try:
+        conn = await get_db_connection()
+        async with conn.cursor() as cur:
+            from datetime import datetime
+            current_time = datetime.now()
+            
+            await cur.execute(
+                "INSERT INTO answered_questions (question, category, created_at) VALUES (%s, %s, %s)",
+                (query, category, current_time)
+            )
+            await conn.commit()
+        conn.close()
+    except Exception as e:
+        print(f"Error storing answered question: {e}")
+
+def categorize_query(query: str) -> str:
+    query_lower = query.lower()
+    
+    if any(word in query_lower for word in ['nri', 'hni', 'management', 'monitoring', 'property care', 'maintenance', 'inspection']):
+        return "property_management"
+    
+    if any(word in query_lower for word in ['investment', 'advisory', 'roi', 'valuation', 'financial', 'loan', 'consultation']):
+        return "investment_advisory"
+    
+    if any(word in query_lower for word in ['buy', 'sell', 'purchase', 'sale', 'listing', 'transaction']):
+        return "buy_sell"
+    
+    if any(word in query_lower for word in ['land', 'development', 'layout', 'planning', 'builder', 'joint venture']):
+        return "land_development"
+    
+    return "general"
+
 @app.post("/search")
 async def search_properties(request: SearchRequest):
     try:
@@ -227,6 +597,8 @@ async def search_properties(request: SearchRequest):
         query_type = await classify_query(request.query)
         print(f"Query classified as: {query_type}")
 
+        category = categorize_query(request.query)
+        
         if query_type == "property_search":
             try:
                 filters = await query_to_filters(request.query)
@@ -245,29 +617,57 @@ async def search_properties(request: SearchRequest):
             if filters:
                 property_exists = await check_property_exists(filters)
                 if property_exists:
-                    await store_answered_question(request.query)
+                    await store_answered_question_with_category(request.query, category)
                     return {
                         "status": True,
                         "properties_url": url,
-                        "applied_filters": filters
+                        "applied_filters": filters,
+                        "category": category
                     }
                 else:
                     return {
                         "status": False,
                         "properties_url": base_url,
                         "applied_filters": filters,
-                        "answer": "No property is fulfilling this criteria. You can check available properties on https://rm-fe.perimattic.dev"
+                        "answer": "No property is fulfilling this criteria. You can check available properties on https://rm-fe.perimattic.dev",
+                        "category": category
                     }
             else:
-                query_type = "unanswerable"
+                query_type = "general_question"
 
         if query_type == "general_question":
+            query = request.query.strip().replace("you", "APM Realty Makers").replace("Your", "APM Realty Makers'")
+
+            kb_answer = await search_knowledge_base(query)
+            if kb_answer:
+                await store_answered_question_with_category(request.query, category)
+                return {
+                    "status": True,
+                    "properties_url": os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties",
+                    "applied_filters": {},
+                    "answer": kb_answer,
+                    "category": category
+                }
+            
             answer = await get_general_answer(request.query)
+            await store_answered_question_with_category(request.query, category)
             return {
                 "status": True,
                 "properties_url": os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties",
                 "applied_filters": {},
-                "answer": answer
+                "answer": answer,
+                "category": category
+            }
+
+        kb_answer = await search_knowledge_base(request.query)
+        if kb_answer:
+            await store_answered_question_with_category(request.query, category)
+            return {
+                "status": True,
+                "properties_url": os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties",
+                "applied_filters": {},
+                "answer": kb_answer,
+                "category": category
             }
 
         conn = await get_db_connection()
@@ -278,22 +678,27 @@ async def search_properties(request: SearchRequest):
             )
             row = await cur.fetchone()
         conn.close()
+        
         base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
         if row and row.get("answer"):
+            await store_answered_question_with_category(request.query, category)
             return {
                 "status": True,
                 "properties_url": base_url,
                 "applied_filters": {},
-                "answer": row["answer"]
+                "answer": row["answer"],
+                "category": category
             }
-        else:
-            await log_unanswered_question(request.query)
-            return {
-                "status": False,
-                "properties_url": base_url,
-                "applied_filters": {},
-                "answer": "No relevant properties found. Your question has been logged for our team to review."
-            }
+        
+        await log_unanswered_question(request.query)
+        return {
+            "status": False,
+            "properties_url": base_url,
+            "applied_filters": {},
+            "answer": "I couldn't find a relevant answer to your question. Your question has been logged for our team to review and respond to.",
+            "category": category
+        }
+        
     except Exception as e:
         print(f"Search error: {e}")
         base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
@@ -301,9 +706,10 @@ async def search_properties(request: SearchRequest):
             "status": False,
             "message": "Search error occurred.",
             "properties_url": base_url,
-            "applied_filters": {}
+            "applied_filters": {},
+            "category": "general"
         }
-        
+
 @app.get("/unanswered-questions")
 async def get_unanswered_questions_endpoint():
     try:
@@ -335,23 +741,295 @@ async def hide_unanswered_question(question_id: int):
 
 
 @app.get("/suggested-questions")
-async def get_suggested_questions():
+async def get_suggested_questions(category: Optional[str] = None):
+    """Get suggested questions, optionally filtered by category"""
     try:
         conn = await get_db_connection()
         async with conn.cursor(aiomysql.DictCursor) as cur:
-            await cur.execute("""
-                SELECT question, COUNT(*) as count 
-                FROM answered_questions 
-                GROUP BY question 
-                ORDER BY count DESC, MAX(created_at) DESC 
-                LIMIT 3
-            """)
+            if category:
+                await cur.execute("""
+                    SELECT question, category, COUNT(*) as count 
+                    FROM answered_questions 
+                    WHERE category = %s
+                    GROUP BY question, category
+                    ORDER BY count DESC, MAX(created_at) DESC 
+                    LIMIT 3
+                """, (category,))
+            else:
+                await cur.execute("""
+                    SELECT question, category, COUNT(*) as count 
+                    FROM answered_questions 
+                    GROUP BY question, category
+                    ORDER BY count DESC, MAX(created_at) DESC 
+                    LIMIT 3
+                """)
             rows = await cur.fetchall()
         conn.close()
-        return {"suggested_questions": rows}
+        return {"suggested_questions": rows, "category": category}
     except Exception as e:
         print(f"DB error (get_suggested_questions): {e}")
-        return {"suggested_questions": []}
+        return {"suggested_questions": [], "category": category}
+
+@app.get("/suggested-questions/{category}")
+async def get_suggested_questions_by_category(category: str):
+    """Get suggested questions for a specific category"""
+    return await get_suggested_questions(category)
+
+@app.get("/categories")
+async def get_categories():
+    """Get all available service categories"""
+    categories = [
+        {
+            "key": "property_management",
+            "name": "Property Management for NRIs & HNIs",
+            "description": "Smart property management services for overseas property owners"
+        },
+        {
+            "key": "investment_advisory", 
+            "name": "Real Estate Investment Advisory",
+            "description": "Strategic investment guidance and financial consulting"
+        },
+        {
+            "key": "buy_sell",
+            "name": "Buy / Sell Properties", 
+            "description": "Complete property transaction support"
+        },
+        {
+            "key": "land_development",
+            "name": "Integrated Land Development",
+            "description": "Comprehensive land development solutions"
+        },
+        {
+            "key": "general",
+            "name": "General Inquiries",
+            "description": "Other questions and general information"
+        }
+    ]
+    return {"categories": categories}
+
+@app.get("/")
+async def root():
+    """Root endpoint"""
+    return {"message": "Realty Makers API", "status": "running", "embedding_service": embedding_service is not None}
+
+@app.get("/index/info")
+async def get_index_info():
+    if not embedding_service:
+        raise HTTPException(status_code=503, detail="Embedding service not configured")
+    
+    try:
+        info = embedding_service.get_index_info()
+        return {"success": True, "data": info}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/index/create")
+async def create_index():
+    if not embedding_service:
+        raise HTTPException(status_code=503, detail="Embedding service not configured")
+    
+    try:
+        result = embedding_service.create_index()
+        if result["success"]:
+            return {"success": True, "data": result}
+        else:
+            raise HTTPException(status_code=400, detail=result["message"])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/index/delete")
+async def delete_index():
+    """Delete Pinecone index"""
+    if not embedding_service:
+        raise HTTPException(status_code=503, detail="Embedding service not configured")
+    
+    try:
+        result = embedding_service.delete_index()
+        if result["success"]:
+            return {"success": True, "data": result}
+        else:
+            raise HTTPException(status_code=400, detail=result["message"])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/embeddings/upsert")
+async def upsert_embeddings(background_tasks: BackgroundTasks):
+    if not embedding_service:
+        raise HTTPException(status_code=503, detail="Embedding service not configured")
+    
+    global upsert_progress
+    
+    if upsert_progress["status"] == "processing":
+        raise HTTPException(status_code=400, detail="Upsert already in progress")
+    
+    file_path = "/Users/partimajain/Desktop/Perimattic/Realty-Makers-AI/realty_makers.json"
+    background_tasks.add_task(run_upsert_process, file_path, 100)
+    
+    return {
+        "success": True,
+        "message": "Upsert process started for realty_makers.json",
+        "status": "processing"
+    }
+    
+async def run_upsert_process(file_path: str, batch_size: int):
+    global upsert_progress
+    
+    try:
+        upsert_progress = {
+            "status": "processing",
+            "progress": 0,
+            "message": "Starting upsert process...",
+            "details": {}
+        }
+        
+        upsert_progress["message"] = "Loading data..."
+        upsert_progress["progress"] = 10
+        load_result = embedding_service.load_data(file_path)
+        
+        if not load_result["success"]:
+            raise Exception(load_result["message"])
+        
+        qa_data = load_result["data"]
+        upsert_progress["details"]["loaded_count"] = len(qa_data)
+        
+        upsert_progress["message"] = "Generating embeddings..."
+        upsert_progress["progress"] = 30
+        embedding_result = embedding_service.process_embeddings(qa_data)
+        
+        if not embedding_result["success"]:
+            raise Exception(embedding_result["message"])
+        
+        vectors = embedding_result["vectors"]
+        upsert_progress["details"]["embeddings_generated"] = len(vectors)
+        upsert_progress["details"]["failed_embeddings"] = embedding_result["failed_count"]
+        
+        upsert_progress["message"] = "Upserting vectors to Pinecone..."
+        upsert_progress["progress"] = 70
+        upsert_result = embedding_service.upsert_vectors(vectors, batch_size)
+        
+        if not upsert_result["success"]:
+            raise Exception(upsert_result["message"])
+        
+        upsert_progress = {
+            "status": "completed",
+            "progress": 100,
+            "message": "Upsert completed successfully",
+            "details": {
+                "loaded_count": len(qa_data),
+                "embeddings_generated": len(vectors),
+                "vectors_upserted": upsert_result["total_upserted"],
+                "failed_embeddings": embedding_result["failed_count"],
+                "failed_batches": len(upsert_result["failed_batches"])
+            }
+        }
+        
+    except Exception as e:
+        upsert_progress = {
+            "status": "failed",
+            "progress": 0,
+            "message": f"Upsert failed: {str(e)}",
+            "details": {}
+        }
+
+@app.get("/embeddings/upsert/status")
+async def get_upsert_status():
+    return {"success": True, "data": upsert_progress}
+
+@app.post("/embeddings/upsert/reset")
+async def reset_upsert_status():
+    global upsert_progress
+    upsert_progress = {
+        "status": "idle",
+        "progress": 0,
+        "message": "",
+        "details": {}
+    }
+    return {"success": True, "message": "Upsert status reset"}
+
+@app.post("/query")
+async def query_embeddings(request: QueryRequest):
+    if not embedding_service:
+        raise HTTPException(status_code=503, detail="Embedding service not configured")
+    
+    try:
+        query = request.query.strip().replace("you","APM Realty Makers")
+        result = embedding_service.query_embeddings(
+            query, 
+            request.top_k, 
+            request.score_threshold
+        )
+        if result["success"]:
+            return {"success": True, "data": result}
+        else:
+            raise HTTPException(status_code=400, detail=result["message"])
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/query/best")
+async def get_best_answer(request: dict):
+    if not embedding_service:
+        raise HTTPException(status_code=503, detail="Embedding service not configured")
+    
+    try:
+        query = request.get("query")
+        score_threshold = request.get("score_threshold", 0.6)
+        
+        if not query:
+            raise HTTPException(status_code=400, detail="query is required")
+        
+        result = embedding_service.get_best_answer(query, score_threshold)
+        
+        if result:
+            return {"success": True, "data": result}
+        else:
+            return {"success": False, "message": "No relevant answer found"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/pipeline/run")
+async def run_complete_pipeline(background_tasks: BackgroundTasks):
+    if not embedding_service:
+        raise HTTPException(status_code=503, detail="Embedding service not configured")
+    
+    try:
+        if upsert_progress["status"] == "processing":
+            raise HTTPException(status_code=400, detail="Pipeline already running")
+        
+        file_path = "/Users/partimajain/Desktop/Perimattic/Realty-Makers-AI/realty_makers.json"
+        background_tasks.add_task(run_complete_pipeline_task, file_path)
+        
+        return {
+            "success": True,
+            "message": "Complete pipeline started for realty_makers.json",
+            "status": "processing"
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+async def run_complete_pipeline_task(file_path: str):
+    global upsert_progress
+    
+    try:
+        upsert_progress = {
+            "status": "processing",
+            "progress": 0,
+            "message": "Starting complete pipeline...",
+            "details": {}
+        }
+        
+        upsert_progress["message"] = "Creating/checking index..."
+        upsert_progress["progress"] = 5
+        index_result = embedding_service.create_index()
+        
+        await run_upsert_process(file_path, 100)
+        
+    except Exception as e:
+        upsert_progress = {
+            "status": "failed",
+            "progress": 0,
+            "message": f"Pipeline failed: {str(e)}",
+            "details": {}
+        }
 
 
 
