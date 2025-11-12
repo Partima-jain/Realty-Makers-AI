@@ -26,6 +26,10 @@ jobs:
         echo "DB_PORT=${{ secrets.DB_PORT }}" >> .env
         echo "FRONTEND_BASE_URL=${{ secrets.FRONTEND_BASE_URL }}" >> .env
         echo "OPENAI_API_KEY=${{ secrets.OPENAI_API_KEY }}" >> .env
+        echo "PINECONE_API_KEY=${{ secrets.PINECONE_API_KEY }}" >> .env
+        echo "PINECONE_INDEX_NAME=${{ secrets.PINECONE_INDEX_NAME }}" >> .env
+        echo "PINECONE_CLOUD=${{ secrets.PINECONE_CLOUD }}" >> .env
+        echo "PINECONE_REGION=${{ secrets.PINECONE_REGION }}" >> .env
 
     - name: Set image tag with date and time
       id: set-tag
