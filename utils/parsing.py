@@ -127,13 +127,27 @@ def parse_query_to_filters(query: str):
         invalid_terms = [
             "what", "where", "how", "why", "when", "who",
             "are", "the", "current", "price", "properties",
-            "property", "cost", "much", "many", "some"
+            "property", "cost", "much", "many", "some",
+            "terms", "get", "return", "invest", "investment",
+            "should", "can", "will", "would", "could"
+        ]
+        
+        known_cities = [
+            "mumbai", "delhi", "bangalore", "bengaluru", "hyderabad", "chennai",
+            "kolkata", "pune", "ahmedabad", "jaipur", "surat", "lucknow",
+            "kanpur", "nagpur", "indore", "thane", "bhopal", "visakhapatnam",
+            "koramangala", "whitefield", "indiranagar", "marathahalli", "hsr",
+            "andheri", "bandra", "powai", "gurgaon", "noida", "dwarka"
         ]
         
         location_words = location.lower().split()
-        is_valid_location = not any(term in location_words for term in invalid_terms)
+        is_valid_location = (
+            not any(term in location_words for term in invalid_terms) and
+            any(city in location.lower() for city in known_cities) and
+            len(location) >= 3
+        )
         
-        if is_valid_location and len(location) >= 3:
+        if is_valid_location:
             filters["location"] = location.title()
         else:
             print(f"Regex parser: Rejected invalid location - {location}")

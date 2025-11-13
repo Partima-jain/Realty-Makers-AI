@@ -537,16 +537,22 @@ Return only one of: property_search, general_question, unanswerable.
 
 async def get_general_answer(query: str) -> str:
     prompt = f"""
-You are an expert assistant. Answer the following general question in a concise and helpful way:
+You are an expert assistant with deep knowledge of India and Indian regions. Answer the following general question in a concise and helpful way, focusing on Indian context when relevant:
 
 Question: "{query}"
+
+Guidelines:
+- If the question is about locations, weather, cities, or regions, prioritize Indian context
+- For general questions, provide answers that are relevant to Indian users
+- Keep responses concise and helpful
+- Use Indian terminology and examples where appropriate
 """
     try:
         response = await asyncio.to_thread(
             openai_client.chat.completions.create,
             model="gpt-3.5-turbo",
             messages=[
-                {"role": "system", "content": "You are a helpful assistant for general questions."},
+                {"role": "system", "content": "You are a helpful assistant with expertise in Indian geography, culture, and general knowledge. Provide answers that are relevant and useful for Indian users."},
                 {"role": "user", "content": prompt}
             ],
             max_tokens=200,

@@ -157,12 +157,16 @@ If user mentions a known city/locality, add location."""
             loc = filters["location"].lower()
             invalid_location_terms = [
                 "what", "how", "where", "when", "why", "who", "are", "the", "of",
-                "much", "many", "about", "cost", "tell"
+                "much", "many", "about", "cost", "tell", "terms", "get", "return",
+                "invest", "investment", "should", "can", "will", "would", "could"
             ]
             if any(term in loc for term in invalid_location_terms):
                 print(f"Removing invalid location: {filters['location']}")
                 filters.pop("location", None)
-        
+            elif not any(city in loc for city in known_cities):
+                print(f"Removing non-city location: {filters['location']}")
+                filters.pop("location", None)
+
         if "saleType" in filters:
             if not any(word in query_lower for word in ["rent", "lease", "sale", "buy"]):
                 print(f"Removing incorrect saleType: {filters['saleType']}")
