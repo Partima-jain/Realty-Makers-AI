@@ -2,6 +2,7 @@ import asyncio
 from openai import OpenAI
 import os
 from dotenv import load_dotenv
+import re
 load_dotenv()
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -163,9 +164,14 @@ If user mentions a known city/locality, add location."""
             if any(term in loc for term in invalid_location_terms):
                 print(f"Removing invalid location: {filters['location']}")
                 filters.pop("location", None)
-            elif not any(city in loc for city in known_cities):
-                print(f"Removing non-city location: {filters['location']}")
-                filters.pop("location", None)
+            else:
+                location_regex = r"^[a-zA-Z\s\.\-]{2,}$"
+                if not re.match(location_regex, filters["location"], re.IGNORECASE):
+                    print(f"Removing non-specific location (regex failed): {filters['location']}")
+                    filters.pop("location", None)
+                
+                elif not any(city in loc for city in known_cities):
+                    print(f"Location '{filters['location']}' not in known cities, but accepted by regex.")
 
         if "saleType" in filters:
             if not any(word in query_lower for word in ["rent", "lease", "sale", "buy"]):
