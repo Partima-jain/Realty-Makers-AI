@@ -435,8 +435,17 @@ async def check_property_exists(filters: dict) -> bool:
     def matches(prop):
         if prop.get("property_status") != "Approved":
             return False
-        if location and location.lower() not in safe_lower(prop.get("address", "")):
-            return False
+        if location:
+            location_l = location.lower()
+            address_l = safe_lower(prop.get("address", ""))
+            locality_l = safe_lower(prop.get("locality", ""))
+            city_l = safe_lower(prop.get("city", ""))
+            if not (
+                location_l in address_l or
+                location_l in locality_l or
+                location_l in city_l
+            ):
+                return False
         if filters.get("saleType"):
             sale_types = [t.strip().lower() for t in filters["saleType"].split(",")]
             if not any(sale_type == safe_lower(prop.get("sale_type")) for sale_type in sale_types):
