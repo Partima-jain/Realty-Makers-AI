@@ -51,7 +51,7 @@ async def query_to_filters(query: str) -> dict:
         "furnishing=Furnished,Semi Furnished,Unfurnished&"
         "moreFilters=New Property,Resale&"
         "saleType=Sale,Joint Development,Lease&"
-        "amenities=Clubhouse,Fire Safety,Garden,Gym,Play Area,Security&"
+        "amenities=Clubhouse,Fire Safety,Garden,Gym,Play Area,Security,Swimming Pool,Yoga Center&"
         "minPrice=&maxPrice="
     )
     
