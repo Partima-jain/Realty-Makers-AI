@@ -487,10 +487,41 @@ async def check_property_exists(filters: dict) -> bool:
             if not any(tt == safe_lower(prop.get("transaction_type")) for tt in transaction_types):
                 return False
         if filters.get("amenities"):
-            required_amenities = [a.strip().lower() for a in filters["amenities"].split(",")]
-            prop_amenities = safe_lower(prop.get("amenities"))
-            if not any(a in prop_amenities for a in required_amenities):
+            amenities_filter = filters.get("amenities")
+
+            if isinstance(amenities_filter, str) and amenities_filter.strip():
+                required_amenities = [
+                    a.strip().lower().replace(" ", "_")
+                    for a in amenities_filter.split(",")
+                ]
+            elif isinstance(amenities_filter, list):
+                required_amenities = [
+                    str(a).strip().lower().replace(" ", "_")
+                    for a in amenities_filter
+                ]
+            else:
+                required_amenities = []
+
+            prop_amenities_raw = prop.get("amenities")
+
+            if isinstance(prop_amenities_raw, str):
+                prop_amenities_list = [
+                    a.strip().lower().replace(" ", "_")
+                    for a in prop_amenities_raw.split(",")
+                    if a.strip()
+                ]
+            elif isinstance(prop_amenities_raw, list):
+                prop_amenities_list = [
+                    str(a).strip().lower().replace(" ", "_")
+                    for a in prop_amenities_raw
+                    if str(a).strip()
+                ]
+            else:
+                prop_amenities_list = []
+
+            if not any(a in prop_amenities_list for a in required_amenities):
                 return False
+
         price_str = prop.get("price")
         try:
             price = int(price_str) if price_str is not None and str(price_str).isdigit() else None
