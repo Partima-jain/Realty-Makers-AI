@@ -226,22 +226,35 @@ def build_properties_url(filters: dict) -> str:
     base_url = os.environ.get("FRONTEND_BASE_URL", "https://realty-fe.perimattic.dev") + "/properties"
     params = {}
 
-    for key, value in filters.items():
-        if key == "constructionStatus":
-            if isinstance(value, str):
-                statuses = [v.strip() for v in value.split(",") if v.strip()]
-            elif isinstance(value, list):
-                statuses = [str(v).strip() for v in value if str(v).strip()]
+    def format_value(key, value):
+        if key in ["category", "constructionStatus", "furnishing", "moreFilters", "saleType", "amenities"]:
+            if isinstance(value, list):
+                items = [str(v).strip() for v in value]
             else:
-                statuses = [str(value).strip()]
-            params[key] = ",".join([s.title() for s in statuses])
-        elif isinstance(value, list):
-            clean_list = [str(v).strip() for v in value if v and str(v).strip()]
-            params[key] = ",".join(clean_list)
+                items = [str(v).strip() for v in value.split(",")]
+            return ",".join([i.title() for i in items if i])
+        elif key == "propertyType":
+            if isinstance(value, list):
+                items = [str(v).strip() for v in value]
+            else:
+                items = [str(v).strip() for v in value.split(",")]
+            return ",".join([i.replace("/", "%2F") for i in items if i])
+        elif key == "configuration":
+            if isinstance(value, list):
+                items = [str(v).strip() for v in value]
+            else:
+                items = [str(v).strip() for v in value.split(",")]
+            return ",".join([i.upper() for i in items if i])
         else:
-            params[key] = str(value).strip()
+            return str(value).strip()
+
+    for key, value in filters.items():
+        if isinstance(value, list):
+            params[key] = format_value(key, value)
+        else:
+            params[key] = format_value(key, value)
     if "location" in params and params["location"]:
-        params["searchQuery"] = params["location"].title()
+        params["searchQuery"] = params["location"].title().replace(" ", "+")
         del params["location"]
 
     query_string = urlencode(params, doseq=False)
