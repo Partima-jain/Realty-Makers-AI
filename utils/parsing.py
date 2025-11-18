@@ -223,11 +223,19 @@ def parse_query_to_filters(query: str):
 
 
 def build_properties_url(filters: dict) -> str:
-    base_url = "https://apmrealtymakers.com/properties"
+    base_url = os.environ.get("FRONTEND_BASE_URL", "https://realty-fe.perimattic.dev") + "/properties"
     params = {}
 
     for key, value in filters.items():
-        if isinstance(value, list):
+        if key == "constructionStatus":
+            if isinstance(value, str):
+                statuses = [v.strip() for v in value.split(",") if v.strip()]
+            elif isinstance(value, list):
+                statuses = [str(v).strip() for v in value if str(v).strip()]
+            else:
+                statuses = [str(value).strip()]
+            params[key] = ",".join([s.title() for s in statuses])
+        elif isinstance(value, list):
             clean_list = [str(v).strip() for v in value if v and str(v).strip()]
             params[key] = ",".join(clean_list)
         else:
@@ -235,7 +243,7 @@ def build_properties_url(filters: dict) -> str:
     if "location" in params and params["location"]:
         params["searchQuery"] = params["location"].title()
         del params["location"]
-        
+
     query_string = urlencode(params, doseq=False)
     return f"{base_url}?{query_string}" if query_string else base_url
 

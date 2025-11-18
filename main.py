@@ -406,10 +406,11 @@ async def check_property_exists(filters: dict) -> bool:
             city = parts[0]
     state = filters.get("state")
 
+    backend_url = os.getenv("BACKEND_BASE_URL", "https://rm-be.perimattic.dev")
     try:
         async with httpx.AsyncClient() as client:
             response = await client.get(
-                "https://rm-be.perimattic.dev/api/submitlisting/getlisting/",
+                f"{backend_url}/api/submitlisting/getlisting/",
                 timeout=10
             )
             print("Response status code:", response.status_code)
@@ -475,8 +476,9 @@ async def check_property_exists(filters: dict) -> bool:
             if not config_match_any:
                 return False
         if filters.get("constructionStatus"):
-            statuses = [s.strip().lower() for s in filters["constructionStatus"].split(",")]
-            if not any(status == safe_lower(prop.get("status")) for status in statuses):
+            statuses = [s.strip().lower().replace(" ", "-") for s in filters["constructionStatus"].split(",")]
+            prop_status = safe_lower(prop.get("status", "")).replace(" ", "-")
+            if not any(status == prop_status for status in statuses):
                 return False
         if filters.get("furnishing"):
             furnishings = [f.strip().lower() for f in filters["furnishing"].split(",")]
@@ -661,6 +663,8 @@ async def search_properties(request: SearchRequest):
 
         category = categorize_query(request.query)
 
+        frontend_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev")
+
         if query_type == "property_search":
             try:
                 filters = await query_to_filters(request.query)
@@ -682,7 +686,7 @@ async def search_properties(request: SearchRequest):
                 filters["propertyType"] = property_type
 
             url = build_properties_url(filters)
-            base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
+            base_url = frontend_url + "/properties"
 
             if filters:
                 property_exists = await check_property_exists(filters)
@@ -699,7 +703,7 @@ async def search_properties(request: SearchRequest):
                         "status": False,
                         "properties_url": base_url,
                         "applied_filters": filters,
-                        "answer": "No property is fulfilling this criteria. You can check available properties on https://apmrealtymakers.com/",
+                        "answer": f"No property is fulfilling this criteria. You can check available properties on {frontend_url}",
                         "category": category
                     }
             else:
@@ -713,7 +717,7 @@ async def search_properties(request: SearchRequest):
                 await store_answered_question_with_category(request.query, category)
                 return {
                     "status": True,
-                    "properties_url": os.getenv("FRONTEND_BASE_URL", "https://apmrealtymakers.com") + "/properties",
+                    "properties_url": frontend_url + "/properties",
                     "applied_filters": {},
                     "answer": kb_answer,
                     "category": category
@@ -723,7 +727,7 @@ async def search_properties(request: SearchRequest):
             await store_answered_question_with_category(request.query, category)
             return {
                 "status": True,
-                "properties_url": os.getenv("FRONTEND_BASE_URL", "https://apmrealtymakers.com") + "/properties",
+                "properties_url": frontend_url + "/properties",
                 "applied_filters": {},
                 "answer": answer,
                 "category": category
@@ -734,7 +738,7 @@ async def search_properties(request: SearchRequest):
             await store_answered_question_with_category(request.query, category)
             return {
                 "status": True,
-                "properties_url": os.getenv("FRONTEND_BASE_URL", "https://apmrealtymakers.com/") + "/properties",
+                "properties_url": frontend_url + "/properties",
                 "applied_filters": {},
                 "answer": kb_answer,
                 "category": category
@@ -749,7 +753,7 @@ async def search_properties(request: SearchRequest):
             row = await cur.fetchone()
         conn.close()
         
-        base_url = os.getenv("FRONTEND_BASE_URL", "https://apmrealtymakers.com") + "/properties"
+        base_url = frontend_url + "/properties"
         if row and row.get("answer"):
             await store_answered_question_with_category(request.query, category)
             return {
@@ -771,7 +775,8 @@ async def search_properties(request: SearchRequest):
         
     except Exception as e:
         print(f"Search error: {e}")
-        base_url = os.getenv("FRONTEND_BASE_URL", "https://apmrealtymakers.com") + "/properties"
+        frontend_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev")
+        base_url = frontend_url + "/properties"
         return {
             "status": False,
             "message": "Search error occurred.",
