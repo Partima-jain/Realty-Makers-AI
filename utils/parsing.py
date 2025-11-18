@@ -222,13 +222,20 @@ def parse_query_to_filters(query: str):
     return filters
 
 
-def build_properties_url(filters: dict):
-   
-    base_url = os.getenv("FRONTEND_BASE_URL", "https://rm-fe.perimattic.dev") + "/properties"
-    params = {k: v for k, v in filters.items() if v}
-    
+def build_properties_url(filters: dict) -> str:
+    base_url = "https://apmrealtymakers.com/properties"
+    params = {}
+
+    for key, value in filters.items():
+        if isinstance(value, list):
+            clean_list = [str(v).strip() for v in value if v and str(v).strip()]
+            params[key] = ",".join(clean_list)
+        else:
+            params[key] = str(value).strip()
     if "location" in params and params["location"]:
         params["searchQuery"] = params["location"].title()
         del params["location"]
         
-    return f"{base_url}?{urlencode(params, quote_via=quote)}" if params else base_url
+    query_string = urlencode(params, doseq=False)
+    return f"{base_url}?{query_string}" if query_string else base_url
+
