@@ -409,7 +409,7 @@ async def check_property_exists(filters: dict) -> bool:
     try:
         async with httpx.AsyncClient() as client:
             response = await client.get(
-                "https://backend.apmrealtymakers.com/api/submitlisting/getlisting/",
+                "https://rm-be.perimattic.dev/api/submitlisting/getlisting/",
                 timeout=10
             )
             print("Response status code:", response.status_code)
