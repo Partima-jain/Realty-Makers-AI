@@ -78,7 +78,7 @@ Handles property search, knowledge base Q&A, and fallback to GPT.
 ```json
 {
   "query": "What services do you provide?",
-  "category": "property_management" // optional
+  "category": "property_management"
 }
 ```
 
